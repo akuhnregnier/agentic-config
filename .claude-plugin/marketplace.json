@@ -5,8 +5,16 @@
   },
   "plugins": [
     {
-      "name": "cave-config",
-      "source": "./plugins/cave-config"
+      "name": "general",
+      "source": "./general/plugin"
+    },
+    {
+      "name": "host",
+      "source": "./host/plugin"
+    },
+    {
+      "name": "cave",
+      "source": "./cave/plugin"
     }
   ]
 }

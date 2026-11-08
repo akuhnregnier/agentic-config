@@ -1,0 +1,16 @@
+{
+  "model": "opus",
+  "skipDangerousModePermissionPrompt": true,
+  "extraKnownMarketplaces": {
+    "cave-config": {
+      "source": {
+        "source": "directory",
+        "path": "/Users/kuhnrega/agentic-config"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "general@cave-config": true,
+    "host@cave-config": true
+  }
+}
