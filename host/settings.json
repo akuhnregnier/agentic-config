@@ -1,6 +1,9 @@
 {
   "model": "opus",
   "promptCacheTtl": "5m",
+  "env": {
+    "CLAUDE_CODE_AUTO_MODE_MODEL": "claude-haiku-5-5"
+  },
   "statusLine": {
     "type": "command",
     "command": "~/.claude/statusline.sh",
