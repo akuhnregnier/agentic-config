@@ -1,9 +1,10 @@
 #!/bin/sh
-# Claude Code status line: context window use, session cost, and how long the prompt cache
-# stays warm.
+# Claude Code status line: context window use, session cost, plan limit use, and how long the
+# prompt cache stays warm.
 # Reads the session JSON on stdin; see https://code.claude.com/docs/en/statusline.
-# Prints e.g. "███░░░░░░░ 34% 68k/200k · $1.23 · cache 3m12s left (5m)", or "cache cold"
-# once its TTL has passed. The cost is Claude Code's list-price estimate for every API call in
+# Prints e.g. "███░░░░░░░ 34% 68k/200k · $1.23 · 5h 23% 7d 41% · cache 3m12s left (5m)",
+# or "cache cold" once its TTL has passed. The 5h (session) and 7d (weekly) plan limits only
+# show on a Claude subscription, after the first response. The cost is Claude Code's list-price estimate for every API call in
 # the session, subagents included, not what a subscription actually bills.
 
 jq -r --argjson now "$(date +%s)" '
@@ -22,5 +23,7 @@ jq -r --argjson now "$(date +%s)" '
      end) as $cache
   | (.cost.total_cost_usd // 0 | . * 100 | round | tostring
      | if length < 3 then ("00" + .)[-3:] else . end | "$\(.[:-2]).\(.[-2:])") as $cost
-  | "\($context) · \($cost) · \($cache)"
+  | [ (.rate_limits.five_hour.used_percentage // empty | "5h \(floor)%"),
+      (.rate_limits.seven_day.used_percentage // empty | "7d \(floor)%") ] as $limits
+  | [$context, $cost, ($limits | select(length > 0) | join(" ")), $cache] | join(" · ")
 '
