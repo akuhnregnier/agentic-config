@@ -1,15 +1,22 @@
 #!/bin/sh
 # Claude Code status line: context window use, and how long the prompt cache stays warm.
 # Reads the session JSON on stdin; see https://code.claude.com/docs/en/statusline.
-# Prints e.g. "ctx 34% · cache 3m12s left (5m)", or "cache cold" once its TTL has passed.
+# Prints e.g. "███░░░░░░░ 34% 68k/200k · cache 3m12s left (5m)", or "cache cold" once its
+# TTL has passed.
 
 jq -r --argjson now "$(date +%s)" '
   def dur: if . >= 60 then "\(. / 60 | floor)m\(. % 60)s" else "\(.)s" end;
-  (.context_window.used_percentage // 0 | floor) as $ctx
+  def tokens: if . >= 1000000 then "\(. / 100000 | floor | . / 10)M"
+              elif . >= 1000 then "\(. / 1000 | floor)k" else "\(.)" end;
+  def bar($pct; $width): ($pct * $width / 100 | round | if . > $width then $width else . end) as $n
+    | ("█" * $n // "") + ("░" * ($width - $n) // "");
+  .context_window as $w
+  | ($w.used_percentage // 0 | floor) as $ctx
+  | "\(bar($ctx; 10)) \($ctx)% \($w.total_input_tokens // 0 | tokens)/\($w.context_window_size // 200000 | tokens)" as $context
   | .prompt_cache as $c
   | (if $c == null or ($c.caching_observed | not) then "cache –"
      elif ($c.warm | not) or $c.expires_at == null or $c.expires_at <= $now then "cache cold"
      else "cache \($c.expires_at - $now | floor | dur) left (\($c.ttl))"
      end) as $cache
-  | "ctx \($ctx)% · \($cache)"
+  | "\($context) · \($cache)"
 '
