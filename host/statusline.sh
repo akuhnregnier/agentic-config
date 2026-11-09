@@ -1,8 +1,10 @@
 #!/bin/sh
-# Claude Code status line: context window use, and how long the prompt cache stays warm.
+# Claude Code status line: context window use, session cost, and how long the prompt cache
+# stays warm.
 # Reads the session JSON on stdin; see https://code.claude.com/docs/en/statusline.
-# Prints e.g. "███░░░░░░░ 34% 68k/200k · cache 3m12s left (5m)", or "cache cold" once its
-# TTL has passed.
+# Prints e.g. "███░░░░░░░ 34% 68k/200k · $1.23 · cache 3m12s left (5m)", or "cache cold"
+# once its TTL has passed. The cost is Claude Code's list-price estimate for every API call in
+# the session, subagents included, not what a subscription actually bills.
 
 jq -r --argjson now "$(date +%s)" '
   def dur: if . >= 60 then "\(. / 60 | floor)m\(. % 60)s" else "\(.)s" end;
@@ -18,5 +20,7 @@ jq -r --argjson now "$(date +%s)" '
      elif ($c.warm | not) or $c.expires_at == null or $c.expires_at <= $now then "cache cold"
      else "cache \($c.expires_at - $now | floor | dur) left (\($c.ttl))"
      end) as $cache
-  | "\($context) · \($cache)"
+  | (.cost.total_cost_usd // 0 | . * 100 | round | tostring
+     | if length < 3 then ("00" + .)[-3:] else . end | "$\(.[:-2]).\(.[-2:])") as $cost
+  | "\($context) · \($cost) · \($cache)"
 '
