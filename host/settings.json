@@ -1,6 +1,7 @@
 {
   "model": "opus",
   "skipDangerousModePermissionPrompt": true,
+  "promptCacheTtl": "5m",
   "statusLine": {
     "type": "command",
     "command": "~/.claude/statusline.sh",
