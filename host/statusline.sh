@@ -41,12 +41,12 @@ out=$(printf '%s' "$input" | jq -r --argjson now "$now" --argjson state "$old" '
              else "\(. / 60 | ceil)m" end;
   def tokens: if . >= 1000000 then "\(. / 100000 | floor | . / 10)M"
               elif . >= 1000 then "\(. / 1000 | floor)k" else "\(.)" end;
-  # The 24-bit ANSI colour for a point $p% along a bar: green at 0, through yellow, to red at 100.
+  # The 24-bit ANSI colour for $p% used: green at 0, through yellow, to red at 100.
   def colour($p): "\u001b[38;2;\([510 * $p / 100, 255] | min | round);\([510 * (100 - $p) / 100, 255] | min | round);0m";
-  # Used cells keep the colour of their place along the bar, a plain │ marks the current use, and
-  # unused cells are dim grey.
+  # Used cells share one colour, set by the whole percentage used, a plain │ marks the current use,
+  # and unused cells are dim grey.
   def bar($pct; $width): ($pct * $width / 100 | round | if . > $width then $width else . end) as $n
-    | ([range($n) | colour((. + 0.5) * 100 / $width) + "█"] | join(""))
+    | colour([$pct | floor, 100] | min) + ("█" * $n // "")
       + "\u001b[0m│\u001b[2m" + ("░" * ($width - $n) // "") + "\u001b[0m";
   # Windows are told apart by when they reset, allowing for jitter in resets_at.
   def window_cmp($a; $b): if $a == null or $b == null or (($a - $b) | fabs) < 120 then 0
