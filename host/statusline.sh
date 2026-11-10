@@ -1,8 +1,8 @@
 #!/bin/sh
-# Claude Code status line: the model, context window use (the bar runs green to red), session
-# cost, plan limit use, and how long the prompt cache stays warm. Reads the session JSON on stdin;
-# see https://code.claude.com/docs/en/statusline. Prints e.g.
-#   Opus 5.5 · ███░░░░░░░ 34% 68k/200k · $1.23 · 5h 23% (this 4.1%) ↻2h10m 7d 41% (this 0.9%) ↻3d4h · cache 3m12s left (5m)
+# Claude Code status line: the model, context window use (a green-to-red bar), session cost, plan
+# limit use, and how long the prompt cache stays warm. Reads the session JSON on stdin; see
+# https://code.claude.com/docs/en/statusline. Prints e.g.
+#   Opus 5.5 · ███│░░░░░░░ 34% 68k/200k · $1.23 · 5h 23% (this 4.1%) ↻2h10m 7d 41% (this 0.9%) ↻3d4h · cache 3m12s left (5m)
 #
 # - The cost is Claude Code's list-price estimate for every API call in the session, subagents
 #   included, not what a subscription actually bills.
@@ -41,12 +41,13 @@ out=$(printf '%s' "$input" | jq -r --argjson now "$now" --argjson state "$old" '
              else "\(. / 60 | ceil)m" end;
   def tokens: if . >= 1000000 then "\(. / 100000 | floor | . / 10)M"
               elif . >= 1000 then "\(. / 1000 | floor)k" else "\(.)" end;
+  # The 24-bit ANSI colour for a point $p% along a bar: green at 0, through yellow, to red at 100.
+  def colour($p): "\u001b[38;2;\([510 * $p / 100, 255] | min | round);\([510 * (100 - $p) / 100, 255] | min | round);0m";
+  # Each cell keeps the colour of its place along the bar, solid if used and faint if not, and a
+  # plain │ marks the current use.
   def bar($pct; $width): ($pct * $width / 100 | round | if . > $width then $width else . end) as $n
-    | ("█" * $n // "") + ("░" * ($width - $n) // "");
-  # Green at 0% used, through yellow, to red at 100%, as a 24-bit ANSI colour.
-  def colour($pct): ([$pct, 100] | min) as $p
-    | "\u001b[38;2;\([510 * $p / 100, 255] | min | round);\([510 * (100 - $p) / 100, 255] | min | round);0m"
-      + . + "\u001b[0m";
+    | [range($width) | colour((. + 0.5) * 100 / $width) + (if . < $n then "█" else "░" end)]
+    | (.[:$n] + ["\u001b[0m│"] + .[$n:] | join("")) + "\u001b[0m";
   # Windows are told apart by when they reset, allowing for jitter in resets_at.
   def window_cmp($a; $b): if $a == null or $b == null or (($a - $b) | fabs) < 120 then 0
                           elif $a > $b then 1 else -1 end;
@@ -97,7 +98,7 @@ out=$(printf '%s' "$input" | jq -r --argjson now "$now" --argjson state "$old" '
 
   .context_window as $w
   | ($w.used_percentage // 0 | floor) as $ctx
-  | "\(bar($ctx; 10) | colour($ctx)) \($ctx)% \($w.total_input_tokens // 0 | tokens)/\($w.context_window_size // 200000 | tokens)" as $context
+  | "\(bar($ctx; 10)) \($ctx)% \($w.total_input_tokens // 0 | tokens)/\($w.context_window_size // 200000 | tokens)" as $context
   | ($cost | . * 100 | round | tostring
      | if length < 3 then ("00" + .)[-3:] else . end | "$\(.[:-2]).\(.[-2:])") as $cost_text
   | [limit("five_hour"; "5h"), limit("seven_day"; "7d")] as $parts
