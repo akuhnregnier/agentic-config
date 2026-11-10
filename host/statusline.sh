@@ -43,10 +43,10 @@ out=$(printf '%s' "$input" | jq -r --argjson now "$now" --argjson state "$old" '
               elif . >= 1000 then "\(. / 1000 | floor)k" else "\(.)" end;
   # The 24-bit ANSI colour for $p% used: green at 0, through yellow, to red at 100.
   def colour($p): "\u001b[38;2;\([510 * $p / 100, 255] | min | round);\([510 * (100 - $p) / 100, 255] | min | round);0m";
-  # Used cells share one colour, set by the whole percentage used, a plain │ marks the current use,
+  # Used cells share one colour, set by the exact percentage used, a plain │ marks the current use,
   # and unused cells are dim grey.
   def bar($pct; $width): ($pct * $width / 100 | round | if . > $width then $width else . end) as $n
-    | colour([$pct | floor, 100] | min) + ("█" * $n // "")
+    | colour([$pct, 100] | min) + ("█" * $n // "")
       + "\u001b[0m│\u001b[2m" + ("░" * ($width - $n) // "") + "\u001b[0m";
   # Windows are told apart by when they reset, allowing for jitter in resets_at.
   def window_cmp($a; $b): if $a == null or $b == null or (($a - $b) | fabs) < 120 then 0
@@ -98,7 +98,7 @@ out=$(printf '%s' "$input" | jq -r --argjson now "$now" --argjson state "$old" '
 
   .context_window as $w
   | ($w.used_percentage // 0 | floor) as $ctx
-  | "\(bar($ctx; 10)) \($ctx)% \($w.total_input_tokens // 0 | tokens)/\($w.context_window_size // 200000 | tokens)" as $context
+  | "\(bar($w.used_percentage // 0; 10)) \($ctx)% \($w.total_input_tokens // 0 | tokens)/\($w.context_window_size // 200000 | tokens)" as $context
   | ($cost | . * 100 | round | tostring
      | if length < 3 then ("00" + .)[-3:] else . end | "$\(.[:-2]).\(.[-2:])") as $cost_text
   | [limit("five_hour"; "5h"), limit("seven_day"; "7d")] as $parts
