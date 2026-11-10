@@ -6,6 +6,10 @@ description: >
   split. Ranked, each finding explained in plain English. One-shot report,
   changes nothing. Use for "audit this codebase", "review the whole repo",
   "find bloat", "what can I delete", /ponytail-audit.
+metadata:
+  source: https://github.com/DietrichGebert/ponytail
+  source-path: skills/ponytail-audit
+  source-commit: 96608e078b2d5ea607c5c3b8b5a54d1c1fba6846
 ---
 
 Audit the whole repo like the senior developer who just inherited it and

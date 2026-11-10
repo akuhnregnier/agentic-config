@@ -2,6 +2,10 @@
 name: retro
 description: "Conduct a retrospective on a coding session."
 disable-model-invocation: true
+metadata:
+  source: https://github.com/mattpocock/skills
+  source-path: skills/engineering/retro
+  source-commit: 4ae2317ddb22b046e26455e4f9c9b3aaaf62212d
 ---
 
 The user has asked for a **retrospective**. You are suggesting improvements to the coding agent's **environment** to improve future runs.

@@ -3,6 +3,10 @@ name: claude-handoff
 description: Hand the current conversation off to a fresh background agent that picks up the work immediately.
 argument-hint: "What will the next session be used for?"
 disable-model-invocation: true
+metadata:
+  source: https://github.com/mattpocock/skills
+  source-path: skills/in-progress/claude-handoff
+  source-commit: 4ae2317ddb22b046e26455e4f9c9b3aaaf62212d
 ---
 
 Write a handoff summary of the current conversation so a fresh agent can continue the work. Save it to the temporary directory of the user's OS, then launch a background agent seeded with it as its prompt: `claude --bg --name "<descriptive name>" -- "$(cat <summary file>)"`. Passing the file keeps the shell from running backticks or expanding `$` in the summary. It starts in the current working directory and returns immediately; the user manages it with `claude agents`.

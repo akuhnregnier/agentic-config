@@ -2,6 +2,10 @@
 name: improve-codebase-architecture
 description: Scan a codebase for deepening opportunities, present them as a visual HTML report, then grill through whichever one you pick.
 disable-model-invocation: true
+metadata:
+  source: https://github.com/mattpocock/skills
+  source-path: skills/engineering/improve-codebase-architecture
+  source-commit: 4ae2317ddb22b046e26455e4f9c9b3aaaf62212d
 ---
 
 # Improve Codebase Architecture

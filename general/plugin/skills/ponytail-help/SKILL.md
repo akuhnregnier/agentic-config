@@ -3,6 +3,10 @@ name: ponytail-help
 description: >
   Quick reference for ponytail levels, skills and commands. One-shot display.
   Use for /ponytail-help, "ponytail help", "how do I use ponytail".
+metadata:
+  source: https://github.com/DietrichGebert/ponytail
+  source-path: skills/ponytail-help
+  source-commit: 96608e078b2d5ea607c5c3b8b5a54d1c1fba6846
 ---
 
 # Ponytail Help

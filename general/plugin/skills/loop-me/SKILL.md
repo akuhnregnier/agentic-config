@@ -3,6 +3,10 @@ name: loop-me
 description: Grill me about specs for the workflows I want to build, within this workspace.
 disable-model-invocation: true
 argument-hint: "A workflow to design, or nothing to go find one"
+metadata:
+  source: https://github.com/mattpocock/skills
+  source-path: skills/in-progress/loop-me
+  source-commit: 4ae2317ddb22b046e26455e4f9c9b3aaaf62212d
 ---
 
 Run a stateful `/grilling` session whose only output is **workflow** specs. Use the grilling discipline (relentless, a round of questions at a time, a recommended answer attached to each) aimed at the vocabulary and goal below. Create, edit, and delete specs as the grilling resolves things.

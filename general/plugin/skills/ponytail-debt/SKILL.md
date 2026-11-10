@@ -4,6 +4,10 @@ description: >
   List every `shortcut:` comment (and older `ponytail:` ones) as a debt ledger. One-shot report,
   changes nothing. Use for "ponytail debt", "what did ponytail defer", "list the
   shortcuts", /ponytail-debt.
+metadata:
+  source: https://github.com/DietrichGebert/ponytail
+  source-path: skills/ponytail-debt
+  source-commit: 96608e078b2d5ea607c5c3b8b5a54d1c1fba6846
 ---
 
 Every deliberate ponytail shortcut is marked with a `shortcut:` comment naming

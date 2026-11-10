@@ -2,6 +2,10 @@
 name: implement-spec
 description: "Implement the result of /to-spec and /to-tickets in code."
 disable-model-invocation: true
+metadata:
+  source: https://github.com/mattpocock/skills
+  source-path: skills/engineering/implement-spec
+  source-commit: 4ae2317ddb22b046e26455e4f9c9b3aaaf62212d
 ---
 
 You have been provided a spec. This spec should have tickets associated with it, describing how to implement the spec.

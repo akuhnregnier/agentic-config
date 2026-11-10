@@ -4,6 +4,10 @@ description: >
   Terse caveman voice: answer first, fluff gone, every technical fact kept.
   Use for /caveman, "caveman mode", "talk like caveman", "be brief", "less
   tokens". Stays on until "stop caveman" or "normal mode".
+metadata:
+  source: https://github.com/JuliusBrussee/caveman
+  source-path: skills/caveman
+  source-commit: 3dc497a7f858c774d6e15b25e8c6120ef3a0eda8
 ---
 
 # caveman

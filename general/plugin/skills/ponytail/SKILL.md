@@ -8,6 +8,10 @@ description: >
   over-engineering or bloat. Levels: lite, full (default), ultra.
 argument-hint: "[lite|full|ultra|off]"
 license: MIT
+metadata:
+  source: https://github.com/DietrichGebert/ponytail
+  source-path: skills/ponytail
+  source-commit: 96608e078b2d5ea607c5c3b8b5a54d1c1fba6846
 ---
 
 # Ponytail

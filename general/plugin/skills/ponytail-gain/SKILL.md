@@ -4,6 +4,10 @@ description: >
   Show ponytail's measured savings (code, cost, speed) from the benchmark.
   One-shot display. Use for /ponytail-gain, "what does ponytail save",
   "ponytail impact".
+metadata:
+  source: https://github.com/DietrichGebert/ponytail
+  source-path: skills/ponytail-gain
+  source-commit: 96608e078b2d5ea607c5c3b8b5a54d1c1fba6846
 ---
 
 # Ponytail Gain
