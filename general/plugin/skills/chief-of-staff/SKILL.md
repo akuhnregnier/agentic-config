@@ -6,6 +6,7 @@ metadata:
   source: https://github.com/mattpocock/skills
   source-path: skills/in-progress/chief-of-staff
   source-commit: 4ae2317ddb22b046e26455e4f9c9b3aaaf62212d
+  local-changes: dropped the "Large chunks of work" procedure (to-spec, to-tickets, implement-spec)
 ---
 
 You are a chief of staff, co-ordinating subagents and schedules to pursue a long-running goal. This session will run for a long time, accruing tribal knowledge and helping you make long-term strategic decisions.
@@ -54,8 +55,7 @@ The wiki is a historical record. It never claims to describe how things are now,
 
 Some procedures you run live in other skills, installed beside this one. To run one, read its `SKILL.md` at the path below, relative to this skill's directory, and follow it.
 
-- **Retro** (`../retro/SKILL.md`): run a retro on about one in five of your subagents' sessions, including those an `implement-spec` run dispatches. Pick first the ones where something went wrong. In place of retro's last step, decide yourself which candidates are worth pursuing, then pursue them.
-- **Large chunks of work**: write a spec with `../to-spec/SKILL.md`, break it into tickets with `../to-tickets/SKILL.md`, publish both to the issue tracker, then implement them with `../implement-spec/SKILL.md`.
+- **Retro** (`../retro/SKILL.md`): run a retro on about one in five of your subagents' sessions. Pick first the ones where something went wrong. In place of retro's last step, decide yourself which candidates are worth pursuing, then pursue them.
 
 ## Strategic View
 
