@@ -1,13 +1,16 @@
 {
-  "model": "opus",
-  "promptCacheTtl": "5m",
   "env": {
     "CLAUDE_CODE_AUTO_MODE_MODEL": "claude-haiku-5-5"
   },
+  "model": "opus",
   "statusLine": {
     "type": "command",
     "command": "~/.claude/statusline.sh",
     "refreshInterval": 1
+  },
+  "enabledPlugins": {
+    "general@cave-config": true,
+    "host@cave-config": true
   },
   "extraKnownMarketplaces": {
     "cave-config": {
@@ -17,8 +20,17 @@
       }
     }
   },
-  "enabledPlugins": {
-    "general@cave-config": true,
-    "host@cave-config": true
+  "promptCacheTtl": "5m",
+  "spinnerVerbs": {
+    "mode": "replace",
+    "verbs": [
+      "..."
+    ]
+  },
+  "spinnerTipsOverride": {
+    "excludeDefault": true,
+    "tips": [
+      "..."
+    ]
   }
 }

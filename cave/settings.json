@@ -1,3 +1,15 @@
 {
-  "enableAllProjectMcpServers": true
+  "enableAllProjectMcpServers": true,
+  "spinnerVerbs": {
+    "mode": "replace",
+    "verbs": [
+      "..."
+    ]
+  },
+  "spinnerTipsOverride": {
+    "excludeDefault": true,
+    "tips": [
+      "..."
+    ]
+  }
 }
