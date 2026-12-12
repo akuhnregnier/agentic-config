@@ -2,7 +2,7 @@
 # Claude Code status line: the model, context window use (a green-to-red bar), session cost, plan
 # limit use, and how long the prompt cache stays warm. Reads the session JSON on stdin; see
 # https://code.claude.com/docs/en/statusline. Prints e.g.
-#   Opus 5.5 · ███│░░░░░░░ 34% 68k/200k · $1.23 · 5h 23% (this 4.1%) ↻2h10m | 7d 41% (this 0.9%) ↻3d4h · cache 3m12s left (5m)
+#   Opus 5.5 · ███│░░░░░░░ 34% 68k/200k · $1.23 · 5h 23% (this 4.1%) ↻2h10m | 7d 41% (this 0.9%) ↻3d4h · cache 3m (5m)
 #
 # - The cost is Claude Code's list-price estimate for every API call in the session, subagents
 #   included, not what a subscription actually bills.
@@ -35,7 +35,6 @@ trap 'exit 1' HUP INT TERM
 old=$(jq -c . "$state" 2>/dev/null || echo '{}')
 
 out=$(printf '%s' "$input" | jq -r --argjson now "$now" --argjson state "$old" '
-  def dur: if . >= 60 then "\(. / 60 | floor)m\(. % 60)s" else "\(.)s" end;
   def until: if . >= 86400 then "\(. / 86400 | floor)d\(. % 86400 / 3600 | floor)h"
              elif . >= 3600 then "\(. / 3600 | floor)h\(. % 3600 / 60 | floor)m"
              else "\(. / 60 | ceil)m" end;
@@ -43,6 +42,11 @@ out=$(printf '%s' "$input" | jq -r --argjson now "$now" --argjson state "$old" '
               elif . >= 1000 then "\(. / 1000 | floor)k" else "\(.)" end;
   # The 24-bit ANSI colour for $p% used: green at 0, through yellow, to red at 100.
   def colour($p): "\u001b[38;2;\([510 * $p / 100, 255] | min | round);\([510 * (100 - $p) / 100, 255] | min | round);0m";
+  # Cache time left, in whole minutes (<1m under a minute), shaded from dark green at 4m or more
+  # to brown at under 1m.
+  def cache_left: ([[(. - 60) / 180, 0] | max, 1] | min) as $t
+    | (if . >= 60 then "\(. / 60 | floor)m" else "<1m" end) as $txt
+    | "\u001b[38;2;\(140 + (40 - 140) * $t | round);\(95 + (110 - 95) * $t | round);\(50 + (40 - 50) * $t | round)m\($txt)\u001b[0m";
   # Used cells share one colour, set by the exact percentage used, a plain │ marks the current use,
   # and unused cells are dim grey.
   def bar($pct; $width): ($pct * $width / 100 | round | if . > $width then $width else . end) as $n
@@ -105,7 +109,7 @@ out=$(printf '%s' "$input" | jq -r --argjson now "$now" --argjson state "$old" '
   | .prompt_cache as $c
   | (if $c == null or ($c.caching_observed | not) then "cache –"
      elif ($c.warm | not) or $c.expires_at == null or $c.expires_at <= $now then "cache cold"
-     else "cache \($c.expires_at - $now | floor | dur) left (\($c.ttl))"
+     else "cache \($c.expires_at - $now | floor | cache_left) (\($c.ttl))"
      end) as $cache
   | ($ledger | tojson),
     ([(.model.display_name // .model.id // empty), $context, $cost_text, ($parts | select(length > 0) | join(" | ")), $cache] | join(" · "))
