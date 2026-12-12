@@ -42,6 +42,12 @@ Escalate on evidence: when a tier returns work that fails its completion criteri
 
 Tier choice is learned, not guessed. Keep one wiki page, `model-tiers.md`, with one line per task type: the cheapest tier that has worked, dated. It is an operational table, exempt from the wiki's history rules below. Read it once per session, then grep the one line you need. Edit a line in place only when evidence moves it: an escalation raises the tier; a trial of the tier below, run after three consecutive passes at the current one, lowers it if it passes. Routine passes add nothing, and the page grows with task types, not dispatches.
 
+Tier is a lookup, not a habit. Before every dispatch, grep the task type's line in `model-tiers.md` and set `model` from it. This is a step, not a default you can skip:
+
+- If the page is missing, create it first with these seed lines (all undated, "untested"): search, lookup, summarise, format, run commands, land-and-smoke (cherry-pick, run checks, report counts) = haiku; implement, review, design = sonnet. A task type with no line gets one haiku attempt first, provided a failure is cheap to detect and undo (a bad cherry-pick can be reset; an untested refactor cannot, so start that one higher).
+- Never bundle a judgement step with a mechanical one in one brief. "Review the diff, then cherry-pick and run smoke" is two tasks: dispatch the mechanical part at haiku and the review separately.
+- Keep a tally of dispatches by tier in `model-tiers.md` under a "Tally" heading (one line per session). A session whose tally is all one tier needs a stated reason; check it at about every fifth dispatch, and mention it to the user when it is skewed.
+
 ### Planning and splitting
 
 Plan before dispatching: write the plan to a file in the wiki or a scratch note, and hand subagents pointers into it. Split the work into **tight** subtasks: one goal each (a batch of identical mechanical items counts as one goal), inputs as context pointers, a checkable completion criterion, and a size cap on the report that flows back into your context ("under 200 words, details in a file").
