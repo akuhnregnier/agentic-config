@@ -2,7 +2,7 @@
   "env": {
     "CLAUDE_CODE_AUTO_MODE_MODEL": "claude-haiku-5-5"
   },
-  "model": "opus",
+  "model": "sonnet",
   "statusLine": {
     "type": "command",
     "command": "~/.claude/statusline.sh",
@@ -20,7 +20,6 @@
       }
     }
   },
-  "promptCacheTtl": "5m",
   "spinnerVerbs": {
     "mode": "replace",
     "verbs": [
@@ -32,5 +31,6 @@
     "tips": [
       "..."
     ]
-  }
+  },
+  "promptCacheTtl": "5m"
 }
