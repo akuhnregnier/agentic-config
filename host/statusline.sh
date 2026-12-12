@@ -2,7 +2,7 @@
 # Claude Code status line: the model, context window use (a green-to-red bar), session cost, plan
 # limit use, and how long the prompt cache stays warm. Reads the session JSON on stdin; see
 # https://code.claude.com/docs/en/statusline. Prints e.g.
-#   Opus 5.5 · ███│░░░░░░░ 34% 68k/200k · $1.23 · 5h 23% (this 4.1%) ↻2h10m 7d 41% (this 0.9%) ↻3d4h · cache 3m12s left (5m)
+#   Opus 5.5 · ███│░░░░░░░ 34% 68k/200k · $1.23 · 5h 23% (this 4.1%) ↻2h10m | 7d 41% (this 0.9%) ↻3d4h · cache 3m12s left (5m)
 #
 # - The cost is Claude Code's list-price estimate for every API call in the session, subagents
 #   included, not what a subscription actually bills.
@@ -108,7 +108,7 @@ out=$(printf '%s' "$input" | jq -r --argjson now "$now" --argjson state "$old" '
      else "cache \($c.expires_at - $now | floor | dur) left (\($c.ttl))"
      end) as $cache
   | ($ledger | tojson),
-    ([(.model.display_name // .model.id // empty), $context, $cost_text, ($parts | select(length > 0) | join(" ")), $cache] | join(" · "))
+    ([(.model.display_name // .model.id // empty), $context, $cost_text, ($parts | select(length > 0) | join(" | ")), $cache] | join(" · "))
 ')
 
 new=$(printf '%s\n' "$out" | sed -n 1p)
