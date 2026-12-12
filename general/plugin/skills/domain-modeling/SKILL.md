@@ -4,7 +4,7 @@ description: Build and sharpen a project's domain model. Use when discussing cod
 metadata:
   source: https://github.com/mattpocock/skills
   source-path: skills/engineering/domain-modeling
-  source-commit: 4ae2317ddb22b046e26455e4f9c9b3aaaf62212d
+  source-commit: 8497ce434abe59d36dc159ef47d46b4f84912c4f
 ---
 
 # Domain Modeling
@@ -13,7 +13,7 @@ Actively build and sharpen the project's domain model as you design. This is the
 
 ## File structure
 
-Most repos have a single context:
+Most repos have a single [bounded context](https://martinfowler.com/bliki/BoundedContext.html), in the DDD sense:
 
 ```
 /

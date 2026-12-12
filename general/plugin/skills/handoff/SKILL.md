@@ -6,10 +6,12 @@ disable-model-invocation: true
 metadata:
   source: https://github.com/mattpocock/skills
   source-path: skills/productivity/handoff
-  source-commit: 4ae2317ddb22b046e26455e4f9c9b3aaaf62212d
+  source-commit: 8497ce434abe59d36dc159ef47d46b4f84912c4f
 ---
 
 Write a handoff document summarising the current conversation so a fresh agent can continue the work. Save to the temporary directory of the user's OS (`$TMPDIR`, else `/tmp`; `%TEMP%` on Windows) - not the current workspace.
+
+Start the document with the date and time you wrote it, and tell the next agent that every claim was true then but may have moved on: check any state (branches, PRs, issues) before acting on it.
 
 Include a "suggested skills" section in the document, naming which skills the next agent should call the Skill tool for.
 
