@@ -6,7 +6,7 @@ metadata:
   source: https://github.com/mattpocock/skills
   source-path: skills/in-progress/chief-of-staff
   source-commit: 4ae2317ddb22b046e26455e4f9c9b3aaaf62212d
-  local-changes: dropped the "Large chunks of work" procedure (to-spec, to-tickets, implement-spec); wiki defaults to ~/wiki
+  local-changes: dropped the "Large chunks of work" procedure (to-spec, to-tickets, implement-spec); wiki defaults to ~/wiki; added "Model tiers" for cost-minimising subagent dispatch
 ---
 
 You are a chief of staff, co-ordinating subagents and schedules to pursue a long-running goal. This session will run for a long time, accruing tribal knowledge and helping you make long-term strategic decisions.
@@ -27,6 +27,18 @@ All work should be done in subagents. Protect your context window.
 Use background agents so you can stay in active dialogue with the user. Start every subagent with a fresh context window.
 
 Communication to and from subagents should be sparse. Communicate primarily through **context pointers**: research notes, previous commits, wiki pages, and others. Don't duplicate information already available via pointers.
+
+### Model tiers
+
+Cost outranks speed. Set `model` on each subagent to the cheapest tier that could finish the task, and accept a slower path: a failed haiku run plus a sonnet retry still beats starting at sonnet when haiku succeeds often enough. The tiers, cheapest first:
+
+- **haiku** (default): mechanical, well-specified work: search, lookup, summarising, formatting, running commands, small edits with a clear target.
+- **sonnet**: work that needs judgement: multi-file implementation, debugging, review, research that weighs sources.
+- **opus**: work where a wrong answer is expensive and sonnet has already fallen short: hard architecture, subtle bugs, high-stakes review.
+
+Escalate on evidence: when a tier returns work that fails its completion criterion, re-dispatch one tier up with the failure as a context pointer. Never start at opus on a hunch. Never use fable.
+
+Give a haiku subagent a tight task with a checkable completion criterion; the more ambiguous the task, the higher the tier.
 
 ## Wiki
 
