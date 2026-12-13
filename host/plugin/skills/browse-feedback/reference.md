@@ -164,7 +164,7 @@ Function form, echoing the inputs (handy to see what you get): `({x, y, r, canva
 - `inbox.jsonl` and `questions.jsonl` are written under a lock (`<dir>/.lock`), and prune rewrites them via temp file + rename inside it, so a `done` or `ask` issued during a prune is kept. A prune refusal (symlink, path outside `<dir>`) is printed once per distinct path by the periodic prune.
 - A `serve` child that dies is reported on stderr of `browse start` and `browse watch` within a few seconds, also when `url` is set.
 - Hotkey: pointer frozen, buffer snapshot, state, hit, screenshots, all before the dialog opens. Enter sends, Shift+Enter newline, Esc cancels (the captured files are deleted).
-- Banner (agent output only): count badge, collapse to a strip, big/small, dock cycle; dismiss is per item. State persists in `local.json`.
+- Banner (agent output only): count badge, permanent "Feedback: hover, then press <hotkey>" hint (only the key in the collapsed strip), collapse to a strip, big/small, dock cycle; dismiss is per item. State persists in `local.json`.
 - The CDP client talks to the page over a CDP binding named per project, so several projects share one Chrome without crossing replies.
 
 ## Example: sgui (illustration only; lives in the sgui repo, not here)

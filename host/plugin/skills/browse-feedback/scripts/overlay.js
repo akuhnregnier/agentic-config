@@ -10,6 +10,7 @@
   const DOCKS = ['top', 'right', 'bottom', 'left'];
   const prefs = { dock: DOCKS.includes(C.dock) ? C.dock : 'top', collapsed: !!C.bannerCollapsed, size: C.bannerSize === 'max' ? 'max' : 'normal' };
   let items = [], root, banner, toast, dlg, dlgKey = null, busy = false, last = null;
+  const KEY = String(C.hotkey).split('+').map((p) => p[0].toUpperCase() + p.slice(1).toLowerCase()).join('+');   // 'alt+shift+F' -> 'Alt+Shift+F'
   // The note dialog owns the keyboard while it is open: this window-capture listener is registered first (init script), so it runs before any
   // app capture handler on window/document; the event then goes no further and the dialog logic runs from here.
   for (const t of ['keydown', 'keyup', 'keypress', 'beforeinput', 'input']) addEventListener(t, (e) => {
@@ -190,17 +191,19 @@
     const horiz = prefs.dock === 'top' || prefs.dock === 'bottom', col = prefs.collapsed, big = prefs.size === 'max';
     const side = { top: 'top:0;left:0;right:0;', bottom: 'bottom:0;left:0;right:0;', left: 'top:0;bottom:0;left:0;', right: 'top:0;bottom:0;right:0;' }[prefs.dock];
     const dim = horiz ? (col ? 'height:auto;' : big ? 'height:60vh;' : 'max-height:28vh;') : (col ? 'width:auto;' : big ? 'width:min(60vw,560px);' : 'width:300px;');
-    banner.style.cssText = css + side + dim + 'background:#fffbe6;color:#111;border:2px solid #d4a200;box-sizing:border-box;pointer-events:auto;overflow:auto;padding:3px 8px;display:' + (vis.length ? 'block' : 'none');
+    banner.style.cssText = css + side + dim + 'background:#fffbe6;color:#111;border:2px solid #d4a200;box-sizing:border-box;pointer-events:auto;overflow:auto;padding:3px 8px;display:block';
     banner.setAttribute('data-dock', prefs.dock); banner.setAttribute('data-collapsed', String(col)); banner.setAttribute('data-size', prefs.size);
     banner.textContent = '';
     const head = mk('div', 'display:flex;gap:6px;align-items:center;' + (!horiz && col ? 'flex-direction:column;' : ''), banner);
     const badge = mk('span', 'background:#d4a200;color:#fff;border-radius:10px;padding:0 7px;font-weight:600;', head); badge.textContent = String(vis.length); badge.setAttribute('data-bf-count', '');
     if (!(col && !horiz)) mk('span', 'font-weight:600;flex:1;', head).textContent = 'Claude';
+    if (col) mk('span', 'font-size:11px;color:#555;', head).textContent = KEY;
     const btn = (label, key, title, fn) => { const b = mk('button', 'font:inherit;cursor:pointer;padding:0 6px;', head); b.textContent = label; b.title = title; b.setAttribute('data-bf', key); b.onclick = fn; return b; };
     btn(col ? '+' : '–', 'collapse', col ? 'expand' : 'collapse to a strip', () => { prefs.collapsed = !prefs.collapsed; save(); render(); });
     if (!col) btn(big ? 'small' : 'big', 'max', 'maximise or restore', () => { prefs.size = big ? 'normal' : 'max'; save(); render(); });
     if (!(col && !horiz)) btn('dock: ' + prefs.dock, 'dock', 'move to the next screen edge', () => { prefs.dock = DOCKS[(DOCKS.indexOf(prefs.dock) + 1) % 4]; save(); render(); });
     if (col) return;
+    mk('div', 'font-size:11px;color:#555;margin-top:2px;', banner).textContent = 'Feedback: hover, then press ' + KEY;
     for (const i of vis) {
       const d = mk('div', 'margin-top:6px;padding-top:4px;border-top:1px solid #e6d98c;', banner);
       d.setAttribute('data-bf-item', i.id); d.setAttribute('data-kind', i.kind);
