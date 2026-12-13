@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn, spawnSync, execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { buildTrace } from './trace.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const [cmd, ...rest] = process.argv.slice(2);
@@ -18,14 +19,22 @@ for (let i = 0; i < rest.length; i++) {
 }
 const project = fs.realpathSync(path.resolve(flags.project || '.'));
 const cfgFile = path.resolve(flags.config || path.join(project, '.browse-feedback.json'));
-const fileCfg = fs.existsSync(cfgFile) ? JSON.parse(fs.readFileSync(cfgFile, 'utf8')) : {};
+const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
+const fileCfg = readJson(cfgFile);
 if (fileCfg.hitExpr && !fileCfg.hitTestExpr) fileCfg.hitTestExpr = fileCfg.hitExpr;
-const cfg = { port: 9222, dir: '.browse-feedback', radius: 40, readyPath: '', readyTimeout: 60, ...fileCfg };
-for (const k of ['port', 'dir', 'url', 'serve', 'urlFromOutput', 'readyPath', 'readyTimeout', 'stateExpr', 'hitTestExpr', 'reloadAfter', 'radius'])
+const DEFAULTS = { port: 9222, dir: '.browse-feedback', radius: 40, readyPath: '', readyTimeout: 60, dock: 'top', bufferSeconds: 5, sampleMs: 100, epsilon: 0.01, recordDom: true, domKeyframe: true, recordConsole: 'error,warn', frames: true, frameMs: 500, frameWidth: 480, frameQuality: 40, hiresMs: 2000, hotkey: 'alt+shift+F', recordKeys: false, traceMaxKB: 2048, retention: '1h', logMaxBytes: 5 * 1024 * 1024 };
+const localFile = (c) => path.resolve(project, c.dir || DEFAULTS.dir, 'local.json');
+const layered = () => ({ ...DEFAULTS, ...fileCfg, ...readJson(localFile({ ...DEFAULTS, ...fileCfg })) });   // defaults < .browse-feedback.json < <dir>/local.json (flags on top, below)
+const cfg = layered();
+for (const k of ['port', 'dir', 'url', 'serve', 'urlFromOutput', 'readyPath', 'readyTimeout', 'stateExpr', 'hitTestExpr', 'reloadAfter', 'radius', 'dock', 'bufferSeconds', 'sampleMs', 'epsilon', 'hotkey', 'recordKeys', 'recordDom', 'domKeyframe', 'recordConsole', 'frames', 'frameMs', 'frameWidth', 'frameQuality', 'hiresMs', 'traceMaxKB', 'retention', 'logMaxBytes'])
   if (flags[k] !== undefined) cfg[k] = flags[k];
 if (flags.state) cfg.stateExpr = flags.state;
 if (flags.hit) cfg.hitTestExpr = flags.hit;
-cfg.port = +cfg.port; cfg.radius = +cfg.radius;
+for (const k of ['port', 'radius', 'bufferSeconds', 'sampleMs', 'epsilon', 'traceMaxKB', 'frameMs', 'frameWidth', 'frameQuality', 'hiresMs', 'logMaxBytes']) cfg[k] = +cfg[k];
+const on = (v) => v === true || v === 'true';
+cfg.recordKeys = on(cfg.recordKeys); cfg.recordDom = cfg.recordDom !== false && cfg.recordDom !== 'false'; cfg.domKeyframe = cfg.domKeyframe !== false && cfg.domKeyframe !== 'false'; cfg.frames = cfg.frames !== false && cfg.frames !== 'false';
+// recordConsole: 'off' | comma list of levels (error,warn,log,info,debug) | 'all'
+const consoleLevels = (() => { const v = String(cfg.recordConsole); return v === 'false' || v === 'off' ? [] : v === 'all' ? ['error', 'warn', 'log', 'info', 'debug'] : v.split(',').map((x) => x.trim().replace('warning', 'warn')); })();
 const dir = path.resolve(project, cfg.dir), inbox = path.join(dir, 'inbox.jsonl'), shots = path.join(dir, 'shots');
 const qfile = path.join(dir, 'questions.jsonl'), stateFile = path.join(dir, 'state.json'), logFile = path.join(dir, 'server.log');
 const key = crypto.createHash('sha1').update(project).digest('hex').slice(0, 8);   // tab id: window.name = bf:<key>
@@ -37,6 +46,64 @@ const writeState = (s) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFile
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const cdpUp = async () => { try { return (await fetch(`http://127.0.0.1:${cfg.port}/json/version`)).ok; } catch { return false; } };
+
+// ---- retention: deterministic pruning of old notes and artifacts, only inside <dir>
+const parseDuration = (v) => {   // seconds; "off"/0 -> 0 (disabled)
+  if (v === undefined || v === null || v === false) return 0;
+  const m = String(v).trim().toLowerCase().match(/^(\d+(?:\.\d+)?)\s*(s|m|h|d)?$/);
+  if (!m) { if (String(v).trim().toLowerCase() === 'off') return 0; throw new Error(`bad duration "${v}": use seconds or 30m, 1h, 2d, or off`); }
+  return +m[1] * { s: 1, m: 60, h: 3600, d: 86400 }[m[2] || 's'];
+};
+const HARD_CAP = 24;   // unhandled notes and open questions survive until this many times the retention
+const sizeOf = (p) => { let n = 0; try { const st = fs.lstatSync(p); if (st.isDirectory()) for (const f of fs.readdirSync(p)) n += sizeOf(path.join(p, f)); else n = st.size; } catch {} return n; };
+const idTime = (id) => { const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{3})/.exec(id); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], +m[7]) : null; };
+function prune({ retention, dry = false } = {}) {
+  const secs = parseDuration(retention ?? cfg.retention), out = { removed: [], notes: 0, lines: 0, bytes: 0, refused: [], off: !secs };
+  if (!secs || !fs.existsSync(dir)) return out;
+  const root = fs.realpathSync(dir), now = Date.now(), old = (t) => now - t > secs * 1000, ancient = (t) => now - t > secs * 1000 * HARD_CAP;
+  const rm = (p, what) => {   // deletes only real files/dirs inside <dir>; a symlink or a path that resolves outside is refused
+    let st; try { st = fs.lstatSync(p); } catch { return; }
+    const real = st.isSymbolicLink() ? null : fs.realpathSync(p);
+    if (!real || !(real + path.sep).startsWith(root + path.sep)) { out.refused.push(`${p} (${st.isSymbolicLink() ? 'symlink' : 'outside ' + root})`); return; }
+    const n = sizeOf(p); out.bytes += n; out.removed.push(`${path.relative(dir, p)} (${what}, ${n} B)`);
+    if (!dry) fs.rmSync(p, { recursive: true, force: true });
+  };
+  const inb = readJsonl(inbox), q = readJsonl(qfile);
+  const notes = new Map(inb.filter((e) => e.note !== undefined && e.ts).map((e) => [e.id, e]));
+  const handled = new Set(inb.filter((e) => e.note === undefined && (e.status === 'done' || e.status === 'wontfix')).map((e) => e.id));
+  const dismissed = new Set(q.filter((e) => e.kind === 'dismiss').map((e) => e.ref));
+  const openRef = new Set(q.filter((e) => e.kind === 'question' && !dismissed.has(e.id)).map((e) => e.ref));
+  const drop = new Set();
+  for (const [id, e] of notes) {
+    const t = Date.parse(e.ts), keep = !handled.has(id) || openRef.has(id);
+    if (old(t) && (!keep || ancient(t))) drop.add(id);
+  }
+  // artifacts on disk named by note id: of dropped notes, and orphans (no inbox entry) older than retention by the time inside the id
+  for (const sub of ['traces', 'shots']) {
+    const d = path.join(dir, sub); if (!fs.existsSync(d)) continue;
+    for (const f of fs.readdirSync(d)) {
+      const id = (/^(\d{17}[a-z0-9]{3})/.exec(f) || [])[1]; if (!id) continue;
+      const t = idTime(id);
+      if (drop.has(id) || (!notes.has(id) && t !== null && old(t))) rm(path.join(d, f), 'note artifact');
+    }
+  }
+  const keepIn = inb.filter((e) => { const gone = drop.has(e.id) || (!notes.has(e.id) && e.note === undefined && e.ts && old(Date.parse(e.ts))); if (gone) out.lines++; return !gone; });
+  const keepQ = q.filter((e) => { const t = Date.parse(e.ts); const gone = e.kind === 'dismiss' ? old(t) || !q.some((x) => x.id === e.ref)
+      : old(t) && (e.kind === 'status' || dismissed.has(e.id) || ancient(t)); if (gone) out.lines++; return !gone; });
+  out.notes = drop.size;
+  if (!dry) {
+    const wr = (f, a, was) => { if (a.length === was) return; const tmp = f + '.tmp'; fs.writeFileSync(tmp, a.map((e) => JSON.stringify(e)).join('\n') + (a.length ? '\n' : '')); fs.renameSync(tmp, f); };
+    wr(inbox, keepIn, inb.length); wr(qfile, keepQ, q.length);
+  }
+  if (cfg.logMaxBytes > 0 && fs.existsSync(logFile) && fs.statSync(logFile).size > cfg.logMaxBytes) {   // keep the newest half; the server appends (O_APPEND), so truncating under it is safe
+    const keep = Math.floor(cfg.logMaxBytes / 2), sz = fs.statSync(logFile).size, b = Buffer.alloc(keep), fd = fs.openSync(logFile, 'r');
+    fs.readSync(fd, b, 0, keep, sz - keep); fs.closeSync(fd);
+    out.bytes += sz - keep; out.removed.push(`${path.relative(dir, logFile)} (log trimmed to the newest ${keep} B)`);
+    if (!dry) { fs.truncateSync(logFile, 0); fs.appendFileSync(logFile, b); }
+  }
+  return out;
+}
+const prunePass = (why) => { try { const r = prune(); if (r.removed.length || r.refused.length) console.error(`prune (${why}): ${r.notes} notes, ${r.lines} lines, ${r.removed.length} paths, ${(r.bytes / 1024).toFixed(0)} KB freed${r.refused.length ? `; refused: ${r.refused.join(', ')}` : ''}`); } catch (e) { console.error('prune failed: ' + e.message); } };
 
 async function ensureChrome() {
   if (await cdpUp()) return 'reused chrome on ' + cfg.port;
@@ -58,7 +125,7 @@ async function waitReady(url, secs) {
 }
 async function ensureServer(st) {
   if (st.server && alive(st.server.pid)) return st.url;
-  if (!cfg.serve) { if (!cfg.url) throw new Error('need --url, or a serve command (+ urlFromOutput) in .browse-feedback.json'); return normUrl(cfg.url); }
+  if (!cfg.serve) { if (!cfg.url) throw new Error('no URL: pass --url U, or set serve + urlFromOutput in .browse-feedback.json (see reference.md, Settings)'); return normUrl(cfg.url); }
   fs.mkdirSync(dir, { recursive: true });
   const off = fs.existsSync(logFile) ? fs.statSync(logFile).size : 0, fd = fs.openSync(logFile, 'a');
   const child = spawn('sh', ['-c', cfg.serve], { cwd: project, detached: true, stdio: ['ignore', fd, fd] });
@@ -75,13 +142,18 @@ async function ensureServer(st) {
   return url;
 }
 const connect = async () => {
-  const browser = await chromium.connectOverCDP(`http://127.0.0.1:${cfg.port}`);
+  let browser;
+  try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${cfg.port}`); }
+  catch {   // a Chrome with no window left (macOS keeps the process) refuses the attach: open a blank tab and retry
+    await fetch(`http://127.0.0.1:${cfg.port}/json/new?about:blank`, { method: 'PUT' }).catch(() => {});
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${cfg.port}`);
+  }
   const ctx = browser.contexts()[0];
   const tab = async () => { for (const p of ctx.pages()) if (await p.evaluate(() => window.name).catch(() => '') === 'bf:' + key) return p; };
   return { browser, ctx, tab };
 };
 const mustTab = async (c) => (await c.tab()) || (() => { throw new Error('no tab for this project; run: browse start'); })();
-const line = (e) => e.event === 'answer' ? `[${e.id}] ANSWER to ${e.question} (note ${e.ref}) :: ${e.note}` : `[${e.id}] ${e.event} @${e.x},${e.y}${e.x2 != null ? '->' + e.x2 + ',' + e.y2 : ''} ${e.element?.selector || '-'} :: ${e.note}`;
+const line = (e) => `[${e.id}] ${e.event} @${e.x},${e.y}${e.x2 != null ? '->' + e.x2 + ',' + e.y2 : ''} ${e.element?.selector || '-'} :: ${e.note}`;
 
 
 const safe = async (fn) => { try { const v = await fn(); const j = JSON.stringify(v); return j === undefined ? undefined : JSON.parse(j); } catch (e) { return { error: String(e.message || e) }; } };   // always plain JSON: circular/BigInt become {error}, never lose a note
@@ -93,45 +165,134 @@ const hitAt = (page, x, y, info) => (cfg.hitTestExpr ? safe(() => page.evaluate(
 
 async function bridge(ctx, page) {
   fs.mkdirSync(shots, { recursive: true });
-  const overlay = `if (!window.name) window.name = 'bf:${key}';\n` + fs.readFileSync(path.join(here, 'overlay.js'), 'utf8');
+  const live = () => { const c = layered(); for (const k of ['dock']) if (flags[k] !== undefined) c[k] = flags[k]; return c; };
+  const overlay = () => {
+    const c = live();
+    const pub = { dock: c.dock, bannerCollapsed: !!c.bannerCollapsed, bannerSize: c.bannerSize, bufferSeconds: cfg.bufferSeconds, sampleMs: cfg.sampleMs, hotkey: cfg.hotkey, recordKeys: cfg.recordKeys, binding: '__bf_' + key, recordDom: cfg.recordDom, domKeyframe: cfg.domKeyframe, stateExpr: cfg.stateExpr || null };
+    return `window.__bfCfg=${JSON.stringify(pub)};\nif (!window.name) window.name = 'bf:${key}';\n` + fs.readFileSync(path.join(here, 'overlay.js'), 'utf8');
+  };
+  const open = () => {   // questions not yet dismissed in the page
+    const q = readJsonl(qfile), gone = new Set(q.filter((e) => e.kind === 'dismiss').map((e) => e.ref));
+    return q.filter((e) => e.kind === 'question' && !gone.has(e.id)).map((e) => e.id);
+  };
   const items = () => {
-    const inb = readJsonl(inbox), answered = new Set(inb.filter((e) => e.event === 'answer').map((e) => e.question));
+    const q = readJsonl(qfile), gone = new Set(q.filter((e) => e.kind === 'dismiss').map((e) => e.ref)), inb = readJsonl(inbox);
     const note = (id) => inb.find((e) => e.id === id)?.note?.slice(0, 80);
-    return readJsonl(qfile).filter((q) => q.kind !== 'question' || !answered.has(q.id)).slice(-8).map((q) => ({ ...q, excerpt: note(q.ref) }));
+    return q.filter((e) => (e.kind === 'question' || e.kind === 'status') && !gone.has(e.id)).slice(-8).map((e) => ({ ...e, excerpt: note(e.ref) }));
   };
   const push = () => { page.evaluate((l) => window.__bf?.setItems(l), items()).catch(() => {}); };
   const sig = () => [qfile, inbox].map((f) => (fs.existsSync(f) ? fs.statSync(f).size : 0)).join();
   let last = sig(); setInterval(() => { const s = sig(); if (s !== last) { last = s; push(); } }, 300);
-  await page.exposeBinding('__bfSend', async ({ page }, p) => {
-    if (p.getState) return getState(page);
-    if (p.sync) { page.evaluate((l) => window.__bf?.setItems(l), items()).catch(() => {}); return; }
-    if (p.answer) {
-      const e = { id: 'a' + Date.now().toString(36), status: 'new', ts: new Date().toISOString(), event: 'answer', note: p.answer, question: p.question, ref: p.ref, url: p.url, x: '-', y: '-' };
-      append(e); console.log(line(e)); return;
+  const clog = [];   // console + page errors, last bufferSeconds, controller memory only
+  const addLog = (level, text) => { const now = Date.now(); clog.push({ t: now, level, text: String(text).slice(0, 400) }); while (clog.length && (clog[0].t < now - cfg.bufferSeconds * 1000 || clog.length > 300)) clog.shift(); };
+  page.on('console', (m) => { const l = m.type() === 'warning' ? 'warn' : m.type(); if (consoleLevels.includes(l)) addLog(l, m.text()); });
+  page.on('pageerror', (e) => { if (consoleLevels.includes('error')) addLog('error', 'uncaught: ' + (e.message || e)); });
+  // rolling frames: low-res every frameMs, hi-res every hiresMs, JPEG via CDP, controller memory only; backs off like the state sampler
+  const fr = { active: 0, lo: [], hi: [], loMs: cfg.frameMs, hiMs: cfg.hiresMs, loCost: 0, hiCost: 0, loN: 0, hiN: 0, loBytes: 0, hiBytes: 0, backoffs: 0, paused: false };
+  const cdp = (cfg.frames || cfg.hiresMs > 0) ? await ctx.newCDPSession(page).catch(() => null) : null;
+  const grab = async (width, quality) => {
+    const m = await cdp.send('Page.getLayoutMetrics'), v = m.cssVisualViewport;
+    const r = await Promise.race([cdp.send('Page.captureScreenshot', { format: 'jpeg', quality, clip: { x: 0, y: 0, width: v.clientWidth, height: v.clientHeight, scale: Math.min(1, width / v.clientWidth) } }), sleep(2000).then(() => null)]);
+    return r && Buffer.from(r.data, 'base64');
+  };
+  const spin = (kind, intervalKey, width, quality) => {
+    const run = async () => {
+      const t = Date.now(), t0 = performance.now();
+      if (!fr.paused) {
+        fr.active++;
+        try {
+          const buf = await grab(width(), quality());
+          const cost = performance.now() - t0;
+          if (buf) { fr[kind].push({ t, buf }); fr[kind + 'Bytes'] += buf.length; fr[kind + 'Cost'] = fr[kind + 'N'] ? fr[kind + 'Cost'] * 0.8 + cost * 0.2 : cost; fr[kind + 'N']++; }
+          const base = kind === 'lo' ? cfg.frameMs : cfg.hiresMs, cap = Math.max(2000, base);
+          if (cost > fr[intervalKey] * 0.2 && fr[intervalKey] < cap) { fr[intervalKey] = Math.min(cap, fr[intervalKey] * 2); fr.backoffs++; }
+          else if (cost < fr[intervalKey] * 0.05 && fr[intervalKey] > base) fr[intervalKey] = Math.max(base, fr[intervalKey] / 2);
+          const cut = Date.now() - cfg.bufferSeconds * 1000 - 500;
+          while (fr[kind].length && fr[kind][0].t < cut) fr[kind].shift();
+        } catch {}
+        fr.active--;
+      }
+      setTimeout(run, fr[intervalKey]);
+    };
+    run();
+  };
+  if (cdp && cfg.frames) spin('lo', 'loMs', () => cfg.frameWidth, () => cfg.frameQuality);
+  if (cdp && cfg.hiresMs > 0) spin('hi', 'hiMs', () => 4096, () => 80);
+  const pending = new Map();   // id -> everything captured at hotkey time, waiting for the note text
+  const sess = await ctx.newCDPSession(page), bname = '__bf_' + key;
+  const handle = async (p) => {
+    if (p.sync) { push(); const c = live(); return { prefs: { dock: c.dock, bannerCollapsed: c.bannerCollapsed, bannerSize: c.bannerSize } }; }
+    if (p.pref) { const f = localFile(cfg), cur = readJson(f); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ ...cur, ...p.pref }, null, 1)); return; }
+    if (p.dismiss) { appendQ({ id: 'd' + Date.now().toString(36), kind: 'dismiss', ref: p.dismiss, ts: new Date().toISOString() }); return; }
+    if (p.cancel) { const e = pending.get(p.cancel); pending.delete(p.cancel); if (e) for (const f of [e.shot, e.crop]) fs.rmSync(f, { force: true }); return; }
+    if (p.shoot) {   // hotkey: state, hit and screenshots first; the dialog is only shown after this returns
+      const s = p.shoot, id = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 17) + Math.random().toString(36).slice(2, 5);
+      const state = await getState(page), hit = await hitAt(page, s.x, s.y, s.info), hit2 = s.x2 != null ? await hitAt(page, s.x2, s.y2, s.info2) : undefined;
+      const shot = path.join(shots, `${id}.png`), crop = path.join(shots, `${id}-crop.png`);
+      const sealed = { lo: fr.lo.slice(), hi: fr.hi.slice(), stats: { loMs: fr.loMs, hiMs: fr.hiMs, loCost: fr.loCost, hiCost: fr.hiCost, backoffs: fr.backoffs } };   // frames up to the hotkey press
+      fr.paused = true; while (fr.active) await sleep(20);   // no frame may show the markers
+      let aria;
+      await safe(async () => {
+        await page.evaluate((pts) => window.__bf.mark(pts), [[s.x, s.y], ...(s.x2 != null ? [[s.x2, s.y2]] : [])]);
+        await page.screenshot({ path: shot });
+        if (cfg.domKeyframe) aria = await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => undefined);
+        const W = s.viewport.w, H = s.viewport.h, S = 300, cx = s.x2 != null ? (s.x + s.x2) / 2 : s.x, cy = s.y2 != null ? (s.y + s.y2) / 2 : s.y;
+        const x0 = Math.max(0, Math.min(W - S, Math.round(cx - S / 2))), y0 = Math.max(0, Math.min(H - S, Math.round(cy - S / 2)));
+        await page.screenshot({ path: crop, clip: { x: x0, y: y0, width: Math.min(S, W), height: Math.min(S, H) } });
+      });
+      await page.evaluate(() => window.__bf.unmark()).catch(() => {});
+      fr.paused = false;
+      pending.set(id, { sealed, aria, consoleLog: clog.filter((c) => c.t >= s.snap.now - cfg.bufferSeconds * 1000), s, state, hit, hit2, shot, crop, openQuestions: open() });
+      return id;
     }
-    const id = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 17) + Math.random().toString(36).slice(2, 5);
-    const state = await getState(page);
-    const hit = await hitAt(page, p.x, p.y, p.info);
-    const hit2 = p.x2 != null ? await hitAt(page, p.x2, p.y2, p.info2) : undefined;
-    const shot = path.join(shots, `${id}.png`), crop = path.join(shots, `${id}-crop.png`);
-    await safe(async () => {
-      await page.evaluate((pts) => window.__bf.mark(pts), [[p.x, p.y], ...(p.x2 != null ? [[p.x2, p.y2]] : [])]);
-      await page.screenshot({ path: shot });
-      const W = p.viewport.w, H = p.viewport.h, S = 300, cx = p.x2 != null ? (p.x + p.x2) / 2 : p.x, cy = p.y2 != null ? (p.y + p.y2) / 2 : p.y;
-      const x0 = Math.max(0, Math.min(W - S, Math.round(cx - S / 2))), y0 = Math.max(0, Math.min(H - S, Math.round(cy - S / 2)));
-      await page.screenshot({ path: crop, clip: { x: x0, y: y0, width: Math.min(S, W), height: Math.min(S, H) } });
-      await page.evaluate(() => window.__bf.unmark());
-    });
-    const e = { id, status: 'new', ts: new Date().toISOString(), note: p.note, event: p.type, x: p.x, y: p.y, x2: p.x2, y2: p.y2,
-      url: p.url, element: p.info, elementEnd: p.info2, viewport: p.viewport, stateBefore: p.stateBefore, state, hit, hitEnd: hit2,
-      screenshot: path.relative(project, shot), crop: path.relative(project, crop) };
-    append(e);
-    console.log(line(e));
-    page.evaluate((m) => window.__bf.say(m), 'sent: ' + id).catch(() => {});
+    if (p.note) {
+      const e0 = pending.get(p.id); if (!e0) return;
+      pending.delete(p.id);
+      const { s, state, hit, hit2, shot, crop, openQuestions, consoleLog, sealed, aria } = e0, id = p.id;
+      const tdir = path.join(dir, 'traces'), raw = path.join(tdir, id), files = [], put = (f, data, what) => { if (data === undefined) return; fs.mkdirSync(path.dirname(path.join(raw, f)), { recursive: true }); fs.writeFileSync(path.join(raw, f), data); if (what) files.push([`${id}/${f}`, what]); };
+      const now = s.snap.now, lo = sealed.lo.filter((f) => f.t >= now - cfg.bufferSeconds * 1000 - 300), hi = sealed.hi.filter((f) => f.t >= now - cfg.bufferSeconds * 1000 - 300);
+      const nm = (f, i, dirn) => `${dirn}/${String(i).padStart(3, '0')}-t-${Math.max(0, now - f.t)}.jpg`;
+      lo.forEach((f, i) => put(nm(f, i, 'frames'), f.buf));
+      hi.forEach((f, i) => put(nm(f, i, 'hires'), f.buf));
+      let sheet = null;
+      if (lo.length) {
+        const pick = lo.length > 24 ? lo.filter((_, i) => i % Math.ceil(lo.length / 24) === 0) : lo;
+        sheet = await safe(() => page.evaluate(([fs_, cols, cw]) => window.__bf.sheet(fs_, cols, cw), [pick.map((f) => ({ label: `t-${((now - f.t) / 1000).toFixed(2)}s`, b64: f.buf.toString('base64') })), 4, 360]));
+        if (typeof sheet === 'string') put('contact-sheet.jpg', Buffer.from(sheet, 'base64'), `the whole window in ONE image (${pick.length} low-res frames, oldest first, time burned in); view this first for anything visual`);
+      }
+      if (lo.length) files.push([`${id}/frames/`, `${lo.length} low-res JPEGs (${cfg.frameWidth}px wide), file name = ms before the hotkey; open one for a closer look at a moment from the sheet`]);
+      if (hi.length) files.push([`${id}/hires/`, `${hi.length} full-size JPEGs, about one per ${cfg.hiresMs} ms; open when text or fine detail matters`]);
+      const tr = buildTrace({ id, note: p.note, ev: { type: s.type, x: s.x, y: s.y, x2: s.x2, y2: s.y2 }, snap: s.snap, epsilon: cfg.epsilon, maxBytes: cfg.traceMaxKB * 1024, consoleLog: consoleLevels.length ? consoleLog : undefined,
+        files: [...(s.snap.samples.length ? [[`${id}/state.json`, 'every distinct raw stateExpr sample in the window (full state, dt in ms before the hotkey); open to read exact values the summary rounds or groups']] : []),
+          ...(s.snap.html ? [[`${id}/dom.html`, 'serialized DOM at the hotkey (outerHTML, overlay removed, capped at 1 MiB); open for exact markup, attributes, classes, inline styles']] : []),
+          ...(aria ? [[`${id}/aria.yml`, 'accessibility tree at the hotkey (roles, names, states); open to see what a user or screen reader perceives']] : []),
+          ...(s.snap.dom ? [[`${id}/mutations.json`, 'raw DOM mutation log (selector, kind, old/new, dt ms); open when the DOM section is merged or truncated']] : []),
+          ...(consoleLevels.length ? [[`${id}/console.json`, `raw console/page-error log (${cfg.recordConsole})`]] : []),
+          [`${id}/pointer.json`, 'raw pointer trail, pointer events and keys (if recorded)'], ...files] });
+      put('state.json', s.snap.samples.length ? tr.state : undefined); put('dom.html', s.snap.html); put('aria.yml', aria); put('mutations.json', tr.mutations); put('console.json', tr.console); put('pointer.json', tr.pointer);
+      const fst = sealed.stats, sz = (a) => Math.round(a.reduce((n, f) => n + f.buf.length, 0) / 1024);
+      const extra = `\n## Recorder cost\nframes: ${lo.length} low-res (${sz(lo)} KB, now every ${fst.loMs} ms, avg capture ${fst.loCost.toFixed(1)} ms), ${hi.length} hires (${sz(hi)} KB, avg capture ${fst.hiCost.toFixed(1)} ms), frame back-offs ${fst.backoffs}; state sampling avg ${s.snap.avgCostMs} ms per sample.\n`;
+      fs.mkdirSync(tdir, { recursive: true }); fs.writeFileSync(path.join(tdir, id + '.md'), tr.md + extra);
+      const e = { id, status: 'new', ts: new Date().toISOString(), note: p.note, event: s.type, x: s.x, y: s.y, x2: s.x2, y2: s.y2, url: s.url, element: s.info, elementEnd: s.info2, viewport: s.viewport,
+        state, hit, hitEnd: hit2, openQuestions, console: consoleLevels.length ? { errors: consoleLog.filter((c) => c.level === 'error').length, warnings: consoleLog.filter((c) => c.level === 'warn').length } : undefined, screenshot: path.relative(project, shot), crop: path.relative(project, crop),
+        traceMd: path.relative(project, path.join(tdir, id + '.md')), trace: path.relative(project, raw) + '/', contactSheet: typeof sheet === 'string' ? path.relative(project, path.join(raw, 'contact-sheet.jpg')) : undefined };
+      append(e);
+      console.log(line(e));
+      prunePass('note');
+      page.evaluate((m) => window.__bf.say(m), 'sent: ' + id).catch(() => {});
+    }
+  };
+  await sess.send('Runtime.addBinding', { name: bname });
+  sess.on('Runtime.bindingCalled', async (ev) => {
+    if (ev.name !== bname) return;
+    const { id, args } = JSON.parse(ev.payload); let r;
+    try { r = await handle(args); } catch (e) { console.error('handler failed: ' + (e.stack || e)); }
+    sess.send('Runtime.evaluate', { expression: `window.__bfReply&&window.__bfReply(${id},${JSON.stringify(r === undefined ? null : r)})`, contextId: ev.executionContextId }).catch(() => {});
   });
-  await page.addInitScript(overlay);
-  await page.evaluate(overlay).catch(() => {});   // the already-open document
-  page.evaluate((l) => window.__bf?.setItems(l), items()).catch(() => {});
+  const ov = overlay();
+  await page.addInitScript(ov);
+  await page.evaluate(ov).catch(() => {});   // the already-open document
+  push();
 }
 
 const watch = (all) => {
@@ -168,14 +329,17 @@ if (cmd === 'start') {
       await page.evaluate((k) => { window.name = 'bf:' + k; }, key);
       await page.goto(url);
     }
+    if (page.url() === 'about:blank') await page.goto(url);
     await page.bringToFront();
+    if (await page.evaluate(() => !!window.__bf).catch(() => false)) await page.reload({ waitUntil: 'load' });   // a left-over overlay from a dead bridge: start clean
+    prunePass('start'); setInterval(() => prunePass('periodic'), 5 * 60 * 1000);
     await bridge(c.ctx, page);
     st.bridge = process.pid; writeState(st);
     const bye = () => { const s = readState(); if (s.bridge === process.pid) { delete s.bridge; writeState(s); } process.exit(0); };
     for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, bye);
     c.browser.on('disconnected', bye);
     page.on('close', () => { console.error('tab closed; run browse start again'); bye(); });
-    console.error(`ready: ${url} (alt+shift+F in the page = feedback mode); inbox ${path.relative(project, inbox)}`);
+    console.error(`ready: ${url} (${cfg.hotkey} in the page = note; recorder keeps the last ${cfg.bufferSeconds}s in page memory); inbox ${path.relative(project, inbox)}`);
     await new Promise(() => {});
   }
 } else if (cmd === 'stop') {
@@ -183,7 +347,11 @@ if (cmd === 'start') {
   if (st.bridge && alive(st.bridge)) process.kill(st.bridge, 'SIGTERM');
   if (st.server && alive(st.server.pid)) killGroup(st.server.pid);
   if (await cdpUp()) {
-    try { const c = await connect(); const p = await c.tab(); if (p) await p.close().catch(() => {}); await c.browser.close().catch(() => {}); } catch {}
+    try {   // never close the last tab: a window-less Chrome cannot be attached to again
+      const c = await connect(); const p = await c.tab();
+      if (p) { if (c.ctx.pages().length > 1) await p.close().catch(() => {}); else { await p.evaluate(() => { window.name = ''; }).catch(() => {}); await p.goto('about:blank').catch(() => {}); } }
+      await c.browser.close().catch(() => {});
+    } catch {}
     if (flags.chrome) {   // quit the shared Chrome via the raw browser endpoint
       const ws = new WebSocket((await (await fetch(`http://127.0.0.1:${cfg.port}/json/version`)).json()).webSocketDebuggerUrl);
       await new Promise((r) => { ws.onopen = () => ws.send('{"id":1,"method":"Browser.close"}'); ws.onclose = r; ws.onerror = r; setTimeout(r, 3000); });
@@ -209,6 +377,11 @@ if (cmd === 'start') {
   const info = await p.evaluate(([x, y]) => window.__bf?.info(x, y) ?? null, [x, y]);
   console.log(JSON.stringify({ x, y, r: cfg.radius, canvas: info?.canvas ?? null, hit: (await hitAt(p, x, y, info)) ?? null, state: (await getState(p)) ?? null }, null, 1));
   await c.browser.close();
+} else if (cmd === 'prune') {
+  const r = prune({ retention: flags.olderThan ?? cfg.retention, dry: !!flags.dryRun });
+  if (r.off) console.log('retention is off (set retention, or pass --older-than 1h)');
+  else { for (const x of r.removed) console.log((flags.dryRun ? 'would remove ' : 'removed ') + x); for (const x of r.refused) console.log('refused ' + x);
+    console.log(`${flags.dryRun ? 'would free' : 'freed'} ${(r.bytes / 1024).toFixed(0)} KB: ${r.notes} notes, ${r.lines} log lines`); }
 } else if (cmd === 'say') {
   appendQ({ id: 's' + Date.now().toString(36), kind: 'status', text: pos.join(' '), ts: new Date().toISOString() });
 } else if (cmd === 'ask') {
@@ -221,11 +394,11 @@ if (cmd === 'start') {
         ensure Chrome + server + tab + overlay, then print one line per note (run in background; idempotent)
   stop [--chrome]            kill this project's bridge, server and tab (--chrome also quits the shared Chrome)
   watch [--all]              print new notes only (no bridge)
-  ask NOTE_ID TEXT           question in the page banner; the answer arrives as an inbox entry (event answer)
+  ask NOTE_ID TEXT           question in the page banner (the user replies with an ordinary note; its openQuestions lists it)
   say TEXT                   status message in the page banner
   hit X Y                    run hitTestExpr at viewport CSS px X,Y and stateExpr on the live tab, print JSON (no note made)
   reload [--no-build] | shot [FILE]
+  prune [--older-than 1h] [--dry-run]   delete notes and artifacts older than retention (handled notes only; unhandled ones live 24x longer)
   done ID [msg] [--status done|wontfix|asked]
-config <project>/.browse-feedback.json (all optional, flags override): port dir url serve urlFromOutput readyPath readyTimeout
-  stateExpr hitTestExpr radius reloadAfter. hitTestExpr: JS expression over x,y,r,canvas, or a function taking {x,y,r,canvas}.`);
+config: <project>/.browse-feedback.json, <dir>/local.json (wins), flags (win over both); every setting and default is in reference.md (Settings table).`);
 }
