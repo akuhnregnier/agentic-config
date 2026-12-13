@@ -100,6 +100,12 @@ test('config layering: flag > local.json > .browse-feedback.json > default', () 
   assert.equal(c.radius, 33); assert.equal(c.bufferSeconds, 9); assert.equal(c.epsilon, 0.5); assert.equal(c.sampleMs, 100);
 });
 
+test('config layering: --dir moves local.json with it', () => {
+  const p = tmp(); fs.mkdirSync(path.join(p, 'alt'));
+  fs.writeFileSync(path.join(p, 'alt', 'local.json'), JSON.stringify({ radius: 22 }));
+  assert.equal(JSON.parse(run(p, ['config', '--dir', 'alt']).stdout).radius, 22);
+});
+
 test('unknown flags are warned about on stderr with the known list; known ones are silent', () => {
   const p = tmp();
   const r = run(p, ['config', '--bufferSecs', '3', '--radius', '5']);

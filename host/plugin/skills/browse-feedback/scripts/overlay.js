@@ -252,7 +252,8 @@
       const ev = d ? { type: 'drag', x: d.x, y: d.y, x2: d.x2, y2: d.y2 } : { type: 'point', x: p.x, y: p.y };
       const id = await SEND()({ shoot: { ...ev, pointer: p, url: location.href, viewport: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
         info: info(ev.x, ev.y), info2: ev.x2 != null ? info(ev.x2, ev.y2) : undefined, snap } });
-      openDialog(id, p);
+      if (id === null) say('capture failed (see the browse start output); try again');
+      else openDialog(id, p);
     } finally { busy = false; }
   };
   addEventListener('keydown', (e) => {

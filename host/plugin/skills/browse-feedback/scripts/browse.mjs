@@ -28,7 +28,7 @@ const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); }
 const fileCfg = readJson(cfgFile);
 const DEFAULTS = { port: 9222, dir: '.browse-feedback', radius: 40, readyPath: '', readyTimeout: 60, dock: 'top', bufferSeconds: 5, sampleMs: 100, epsilon: 0.01, recordDom: true, domKeyframe: true, recordConsole: 'error,warn', frames: true, frameMs: 500, frameWidth: 480, frameQuality: 40, hiresMs: 2000, hotkey: 'alt+shift+F', recordKeys: false, traceMaxKB: 2048, retention: '1h', logMaxBytes: 5 * 1024 * 1024 };
 const localFile = (c) => path.resolve(project, c.dir || DEFAULTS.dir, 'local.json');
-const layered = () => ({ ...DEFAULTS, ...fileCfg, ...readJson(localFile({ ...DEFAULTS, ...fileCfg })) });   // defaults < .browse-feedback.json < <dir>/local.json (flags on top, below)
+const layered = () => ({ ...DEFAULTS, ...fileCfg, ...readJson(localFile({ ...DEFAULTS, ...fileCfg, ...(flags.dir && { dir: flags.dir }) })) });   // defaults < .browse-feedback.json < <dir>/local.json (flags on top, below)
 const cfg = layered();
 for (const k of SETTING_FLAGS)
   if (flags[k] !== undefined) cfg[k] = flags[k];
@@ -191,7 +191,7 @@ const hitAt = (page, x, y, info) => (cfg.hitTestExpr ? safe(() => page.evaluate(
 
 async function bridge(ctx, page) {
   fs.mkdirSync(shots, { recursive: true });
-  const live = () => { const c = layered(); for (const k of ['dock']) if (flags[k] !== undefined) c[k] = flags[k]; return c; };
+  const live = () => { const c = layered(); if (flags.dock !== undefined) c.dock = flags.dock; return c; };
   const overlay = () => {
     const c = live();
     const pub = { dock: c.dock, bannerCollapsed: !!c.bannerCollapsed, bannerSize: c.bannerSize, bufferSeconds: cfg.bufferSeconds, sampleMs: cfg.sampleMs, hotkey: cfg.hotkey, recordKeys: cfg.recordKeys, binding: '__bf_' + key, recordDom: cfg.recordDom, domKeyframe: cfg.domKeyframe, stateExpr: cfg.stateExpr || null };
@@ -324,7 +324,10 @@ async function bridge(ctx, page) {
   sess.on('Runtime.bindingCalled', async (ev) => {
     if (ev.name !== bname) return;
     const { id, args } = JSON.parse(ev.payload); let r;
-    try { r = await handle(args); } catch (e) { console.error('handler failed: ' + (e.stack || e)); }
+    try { r = await handle(args); } catch (e) {
+      console.error('handler failed: ' + (e.stack || e));
+      if (args.note) try { append({ id: args.id, status: 'new', ts: new Date().toISOString(), note: args.note, event: 'point', error: 'capture failed: ' + (e.message || e) }); } catch {}   // never lose the user's text
+    }
     sess.send('Runtime.evaluate', { expression: `window.__bfReply&&window.__bfReply(${id},${JSON.stringify(r === undefined ? null : r)})`, contextId: ev.executionContextId }).catch(() => {});
   });
   const ov = overlay();
