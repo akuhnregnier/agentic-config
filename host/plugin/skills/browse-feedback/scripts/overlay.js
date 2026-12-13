@@ -197,13 +197,13 @@
     const head = mk('div', 'display:flex;gap:6px;align-items:center;' + (!horiz && col ? 'flex-direction:column;' : ''), banner);
     const badge = mk('span', 'background:#d4a200;color:#fff;border-radius:10px;padding:0 7px;font-weight:600;', head); badge.textContent = String(vis.length); badge.setAttribute('data-bf-count', '');
     if (!(col && !horiz)) mk('span', 'font-weight:600;flex:1;', head).textContent = 'Claude';
-    if (col) mk('span', 'font-size:11px;color:#555;', head).textContent = KEY;
+    if (col) mk('span', 'font-size:11px;color:#555;', head).textContent = KEY + ': note';
     const btn = (label, key, title, fn) => { const b = mk('button', 'font:inherit;cursor:pointer;padding:0 6px;', head); b.textContent = label; b.title = title; b.setAttribute('data-bf', key); b.onclick = fn; return b; };
     btn(col ? '+' : '–', 'collapse', col ? 'expand' : 'collapse to a strip', () => { prefs.collapsed = !prefs.collapsed; save(); render(); });
     if (!col) btn(big ? 'small' : 'big', 'max', 'maximise or restore', () => { prefs.size = big ? 'normal' : 'max'; save(); render(); });
     if (!(col && !horiz)) btn('dock: ' + prefs.dock, 'dock', 'move to the next screen edge', () => { prefs.dock = DOCKS[(DOCKS.indexOf(prefs.dock) + 1) % 4]; save(); render(); });
     if (col) return;
-    mk('div', 'font-size:11px;color:#555;margin-top:2px;', banner).textContent = 'Feedback: hover, then press ' + KEY;
+    mk('div', 'font-size:11px;color:#555;margin-top:2px;', banner).textContent = 'Point at something, then press ' + KEY + ' to leave a note.';
     for (const i of vis) {
       const d = mk('div', 'margin-top:6px;padding-top:4px;border-top:1px solid #e6d98c;', banner);
       d.setAttribute('data-bf-item', i.id); d.setAttribute('data-kind', i.kind);
