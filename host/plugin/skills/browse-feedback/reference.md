@@ -22,7 +22,7 @@ Precedence, lowest to highest: built-in default < `<project>/.browse-feedback.js
 | `epsilon` | 0.01 | numeric changes at or below this (against the last reported value) are noise in the change log. Raise it for jittery animation. |
 | `recordKeys` | false | log key names in the buffer (never from input, textarea, select, contenteditable). Off because keystrokes are private. |
 | `recordDom` | true | MutationObserver log (text, attributes, add/remove; bursts over 20 mutations become counts per selector). Exists to see structure changes `stateExpr` does not hold. |
-| `domKeyframe` | true | at the hotkey: compact digest of visible elements, full serialized DOM (`dom.html`, 1 MiB cap) and aria tree. |
+| `domKeyframe` | true | at the hotkey: compact digest of visible elements, full serialized DOM (`dom.html`, 1 MiB cap) and aria tree. **Secrets are redacted** in the digest, `dom.html`, `mutations.json` and `aria.yml`: values of `input[type=password]` and of elements whose `autocomplete` contains `password`, `cc-` or `one-time-code` become `***`. Not covered: a field that is neither (a "show password" toggle that switches `type` to `text` without such an `autocomplete`), and secrets in `stateExpr` output. |
 | `recordConsole` | `error,warn` | console levels kept for the window (`all`, `off`, or a comma list); uncaught page errors are logged as `error` when `error` is among the levels. Exists because failures often show only there. |
 | `frames` | true | low-res JPEG frames every `frameMs`, sealed at the hotkey into a contact sheet. Exists for the visual story of the window. |
 | `frameMs`, `frameWidth`, `frameQuality` | 500, 480, 40 | frame interval (ms), width (CSS px), JPEG quality. Same back-off as `sampleMs`. Measured: ~50 ms per capture on a Retina window, ~10 KB per frame; 250 ms tripped the back-off, hence 500. |
@@ -32,6 +32,8 @@ Precedence, lowest to highest: built-in default < `<project>/.browse-feedback.js
 | `logMaxBytes` | 5 MiB | `server.log` is trimmed to its newest half above this (checked with every prune, also with `retention` off; 0 = never). |
 | `port`, `dir` | 9222, `.browse-feedback` | Chrome debug port (several projects share one Chrome, one tab each), state dir. |
 | `reloadAfter` | none | shell command `browse reload` runs first (rebuild). |
+
+Unknown flags are ignored with a warning on stderr that lists the known ones (a typo such as `--buffer-secs` does not change anything). `browse config` prints the effective settings after layering. Tests: `node --test scripts/test/` in the skill dir (node only; the browser tests skip without Chrome).
 
 Where settable: every row in `.browse-feedback.json`, in `local.json` and as a flag; the page writes only `dock`, `bannerCollapsed` (true|false), `bannerSize` (`normal`|`max`) to `local.json` (the controller drops every other key, because page scripts can reach that channel). Overlay-side settings (`hotkey`, `bufferSeconds`, `sampleMs`, `recordKeys`, `recordDom`, `domKeyframe`, `stateExpr`) apply on the next page load.
 
@@ -153,6 +155,10 @@ Function form, echoing the inputs (handy to see what you get): `({x, y, r, canva
 ## Behaviour notes
 
 - The app always receives pointer events; nothing is swallowed. Nothing leaves the page until a note is sent, and the page has no text input except the note dialog that exists between the hotkey and Enter/Esc.
+- While the note dialog is open it takes every key event before the app sees it (a window-capture listener registered ahead of the app's), so app hotkeys do not fire while typing. This holds for pages loaded after `browse start`; a document already open when the overlay is injected may still have earlier listeners (`browse reload` fixes that).
+- A reload or close of the tab while the dialog is open discards that note and its captured screenshots.
+- `inbox.jsonl` and `questions.jsonl` are written under a lock (`<dir>/.lock`), and prune rewrites them via temp file + rename inside it, so a `done` or `ask` issued during a prune is kept. A prune refusal (symlink, path outside `<dir>`) is printed once per distinct path by the periodic prune.
+- A `serve` child that dies is reported on stderr of `browse start` and `browse watch` within a few seconds, also when `url` is set.
 - Hotkey: pointer frozen, buffer snapshot, state, hit, screenshots, all before the dialog opens. Enter sends, Shift+Enter newline, Esc cancels (the captured files are deleted).
 - Banner (agent output only): count badge, collapse to a strip, big/small, dock cycle; dismiss is per item. State persists in `local.json`.
 - The controller talks to the page over a CDP binding named per project, so several projects share one Chrome without crossing replies.

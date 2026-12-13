@@ -24,6 +24,8 @@ The user presses a hotkey in a real Chrome window and types a note; you receive 
 4. `browse reload` (runs `reloadAfter`), then `browse shot` and look to verify.
 5. `browse done <id> "what changed"` (`--status wontfix|asked`) and `browse say "..."` for a visible status.
 
+If `browse start` prints `serve command exited`, the dev server died: read `.browse-feedback/server.log`, fix, start again. A warning `unknown flag ignored` means the flag did nothing.
+
 Debug an expression on the live tab without a note: `browse hit X Y [--hit EXPR --state EXPR]`. Old notes are pruned automatically (`retention`, default 1 h; unhandled ones survive 24x longer); `browse prune --dry-run` previews.
 
 ## Safety

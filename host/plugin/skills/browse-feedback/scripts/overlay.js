@@ -10,7 +10,23 @@
   const SEND = () => window.__bfSend;
   const DOCKS = ['top', 'right', 'bottom', 'left'];
   const prefs = { dock: DOCKS.includes(C.dock) ? C.dock : 'top', collapsed: !!C.bannerCollapsed, size: C.bannerSize === 'max' ? 'max' : 'normal' };
-  let items = [], root, banner, toast, dlg, busy = false, last = null;
+  let items = [], root, banner, toast, dlg, dlgKey = null, busy = false, last = null;
+  // The note dialog owns the keyboard while it is open: this window-capture listener is registered first (init script), so it runs before any
+  // app capture handler on window/document; the event then goes no further and the dialog logic runs from here.
+  for (const t of ['keydown', 'keyup', 'keypress', 'beforeinput', 'input']) addEventListener(t, (e) => {
+    if (!dlg || !dlg.contains(e.target)) return;
+    e.stopImmediatePropagation();
+    if (t === 'keydown' && dlgKey) dlgKey(e);
+  }, true);
+  // Secrets: values of these fields never reach a trace (DOM keyframe, digest, mutation log, aria tree)
+  const SECRET = 'input[type=password i],[autocomplete*="password" i],[autocomplete*="cc-" i],[autocomplete*="one-time-code" i]';
+  const isSecret = (el) => !!(el && el.matches && el.matches(SECRET));
+  const hide = (el, v) => (isSecret(el) && v != null ? '***' : v);
+  const redactAria = (text) => {   // aria snapshot text: mask the live value of secret fields on their textbox-like lines
+    const vals = [...document.querySelectorAll(SECRET)].map((e) => e.value).filter((v) => typeof v === 'string' && v !== '');
+    if (!vals.length) return text;
+    return String(text).split('\n').map((l) => (/^\s*-\s*(textbox|searchbox|combobox|spinbutton)\b/.test(l) ? vals.reduce((a, v) => a.split(v).join('***'), l) : l)).join('\n');
+  };
   const css = 'position:fixed;z-index:2147483647;font:13px system-ui,sans-serif;';
   const mk = (tag, style, parent) => { const e = document.createElement(tag); e.style.cssText = style; (parent || root).appendChild(e); return e; };
 
@@ -97,7 +113,7 @@
       canvas = { selector: selector(cv), cssX: +(x - cr.left).toFixed(2), cssY: +(y - cr.top).toFixed(2), x: +((x - cr.left) * sx).toFixed(2), y: +((y - cr.top) * sy).toFixed(2),
         scaleX: +sx.toFixed(4), scaleY: +sy.toFixed(4), cssW: Math.round(cr.width), cssH: Math.round(cr.height), bitmapW: cv.width, bitmapH: cv.height }; }
     return { canvas, page: { x: Math.round(x + scrollX), y: Math.round(y + scrollY) }, selector: selector(el), tag: el.tagName.toLowerCase(), testid: el.getAttribute('data-testid') || el.closest('[data-testid]')?.getAttribute('data-testid') || null,
-      role: el.getAttribute('role'), text: (el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 120),
+      role: el.getAttribute('role'), text: isSecret(el) ? '' : (el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 120),
       box: { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) } };
   };
 
@@ -114,18 +130,21 @@
       for (const [k, n] of [...counts].sort((a, b) => b[1] - a[1]).slice(0, 10)) rec.dom.push({ t: now, sel: k, kind: 'burst', n });
     } else for (const m of live) {
       const el = m.target.nodeType === 1 ? m.target : m.target.parentElement;
-      if (m.type === 'attributes') rec.dom.push({ t: now, sel: sel(el), kind: 'attr ' + m.attributeName, old: clip(m.oldValue), now: clip(el.getAttribute(m.attributeName)) });
-      else if (m.type === 'characterData') rec.dom.push({ t: now, sel: sel(el), kind: 'text', old: clip(m.oldValue), now: clip(m.target.textContent) });
+      const vh = m.type === 'attributes' && m.attributeName !== 'value' ? (v) => v : (v) => hide(el, v);   // a secret's value attribute and text are masked
+      if (m.type === 'attributes') rec.dom.push({ t: now, sel: sel(el), kind: 'attr ' + m.attributeName, old: vh(clip(m.oldValue)), now: vh(clip(el.getAttribute(m.attributeName))) });
+      else if (m.type === 'characterData') rec.dom.push({ t: now, sel: sel(el), kind: 'text', old: vh(clip(m.oldValue)), now: vh(clip(m.target.textContent)) });
       else if (m.addedNodes.length === 1 && m.removedNodes.length === 1 && m.addedNodes[0].nodeType === 3 && m.removedNodes[0].nodeType === 3)
-        rec.dom.push({ t: now, sel: sel(el), kind: 'text', old: clip(m.removedNodes[0].textContent), now: clip(m.addedNodes[0].textContent) });
+        rec.dom.push({ t: now, sel: sel(el), kind: 'text', old: hide(el, clip(m.removedNodes[0].textContent)), now: hide(el, clip(m.addedNodes[0].textContent)) });
       else {
-        for (const n of m.addedNodes) if (!(root && root.contains(n))) rec.dom.push({ t: now, sel: sel(el), kind: 'add', now: describe(n) });
-        for (const n of m.removedNodes) rec.dom.push({ t: now, sel: sel(el), kind: 'remove', old: describe(n) });
+        for (const n of m.addedNodes) if (!(root && root.contains(n))) rec.dom.push({ t: now, sel: sel(el), kind: 'add', now: hide(el, describe(n)) });
+        for (const n of m.removedNodes) rec.dom.push({ t: now, sel: sel(el), kind: 'remove', old: hide(el, describe(n)) });
       }
     }
     if (rec.dom.length > 3000) rec.dom.splice(0, rec.dom.length - 3000);
   }).observe(document, { subtree: true, childList: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true });
-  const html = () => { const c = document.documentElement.cloneNode(true); c.querySelector('[data-bf-root]')?.remove(); const h = c.outerHTML; return h.length > 1048576 ? h.slice(0, 1048576) + '\n<!-- truncated at 1 MiB -->' : h; };
+  const html = () => { const c = document.documentElement.cloneNode(true); c.querySelector('[data-bf-root]')?.remove();
+    for (const e of c.querySelectorAll(SECRET)) { if (e.hasAttribute('value')) e.setAttribute('value', '***'); if (e.tagName === 'TEXTAREA' && e.textContent) e.textContent = '***'; e.querySelectorAll('option[selected]').forEach((o) => o.removeAttribute('selected')); }
+    const h = c.outerHTML; return h.length > 1048576 ? h.slice(0, 1048576) + '\n<!-- truncated at 1 MiB -->' : h; };
   // contact sheet: frames [{label, b64}] -> one jpeg (base64) with the label burned into each cell
   const sheet = async (frames, cols, cw) => {
     const bms = await Promise.all(frames.map((f) => { const bin = atob(f.b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return createImageBitmap(new Blob([u], { type: 'image/jpeg' })); }));
@@ -141,13 +160,13 @@
     const out = [], MAX = 200, vw = innerWidth, vh = innerHeight; let more = 0;
     for (const el of document.body ? document.body.querySelectorAll('*') : []) {
       if (root && root.contains(el)) continue;
-      const own = [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).filter(Boolean).join(' ');
+      const own = isSecret(el) ? '' : [...el.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent.trim()).filter(Boolean).join(' ');
       const tid = el.getAttribute('data-testid'), role = el.getAttribute('role'), tag = el.tagName.toLowerCase();
       if (!(tid || role || own || /^(a|button|input|select|textarea|summary|canvas|img|h[1-6])$/.test(tag))) continue;
       const r = el.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0 || r.right < 0 || r.bottom < 0 || r.left > vw || r.top > vh || getComputedStyle(el).visibility === 'hidden') continue;
       if (out.length >= MAX) { more++; continue; }
-      const val = 'value' in el && el.value !== '' && /^(input|select|textarea)$/.test(tag) ? ` value=${el.type === 'password' ? '"***"' : JSON.stringify(clip(el.value, 40))}` : '';
+      const val = 'value' in el && el.value !== '' && /^(input|select|textarea)$/.test(tag) ? ` value=${isSecret(el) ? '"***"' : JSON.stringify(clip(el.value, 40))}` : '';
       out.push(`${tid ? `[data-testid=${tid}]` : tag + (el.id ? '#' + el.id : '')}${tid ? ' ' + tag : ''}${role ? ' role=' + role : ''}${own ? ' ' + JSON.stringify(clip(own, 60)) : ''}${val} @${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}`);
     }
     if (more) out.push(`... ${more} more visible elements`);
@@ -203,17 +222,15 @@
     const ta = mk('textarea', 'width:100%;height:60px;box-sizing:border-box;font:13px system-ui;', dlg);
     mk('div', 'font-size:11px;color:#555;', dlg).textContent = 'Enter sends, Shift+Enter newline, Esc cancels.';
     ta.focus();
-    const close = () => { dlg.remove(); dlg = null; };
-    for (const t of ['keyup', 'keypress']) ta.addEventListener(t, (k) => k.stopPropagation(), true);
-    ta.addEventListener('keydown', async (k) => {
-      k.stopPropagation();
+    const close = () => { dlg.remove(); dlg = null; dlgKey = null; };
+    dlgKey = async (k) => {
       if (k.key === 'Escape') { close(); SEND()({ cancel: id }); }
       else if (k.key === 'Enter' && !k.shiftKey) {
         k.preventDefault();
         const note = ta.value.trim(); if (!note) return;
         close(); await SEND()({ note, id });
       }
-    }, true);
+    };
   };
   const parseHotkey = (s) => { const p = String(s).toLowerCase().split('+').map((x) => x.trim()), key = p.pop(), has = (...n) => n.some((x) => p.includes(x));
     return { alt: has('alt', 'option'), shift: has('shift'), ctrl: has('ctrl', 'control'), meta: has('meta', 'cmd', 'command'), key }; };
@@ -244,7 +261,7 @@
   }, true);
 
   window.__bf = {
-    say, info: (x, y) => { ensure(); return info(x, y); }, snapshot, sheet,
+    say, info: (x, y) => { ensure(); return info(x, y); }, snapshot, sheet, redactAria,
     setItems(l) { const gone = new Set(items.filter((i) => i.dismissed).map((i) => i.id)); items = l.map((i) => ({ ...i, dismissed: i.dismissed || gone.has(i.id) })); ensure(); render(); },
     // hide all overlay chrome, draw pointer markers for screenshots
     mark(pts) { ensure(); root.style.visibility = 'hidden';

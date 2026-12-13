@@ -17,6 +17,11 @@ for (let i = 0; i < rest.length; i++) {
   if (rest[i].startsWith('--')) flags[camel(rest[i].slice(2))] = rest[i + 1]?.startsWith('--') || rest[i + 1] === undefined ? true : rest[++i];
   else pos.push(rest[i]);
 }
+const SETTING_FLAGS = ['port', 'dir', 'url', 'serve', 'urlFromOutput', 'readyPath', 'readyTimeout', 'stateExpr', 'hitTestExpr', 'reloadAfter', 'radius', 'dock', 'bufferSeconds', 'sampleMs', 'epsilon', 'hotkey', 'recordKeys', 'recordDom', 'domKeyframe', 'recordConsole', 'frames', 'frameMs', 'frameWidth', 'frameQuality', 'hiresMs', 'traceMaxKB', 'retention', 'logMaxBytes'];
+const kebab = (s) => s.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase());
+{ const known = new Set([...SETTING_FLAGS, 'project', 'config', 'state', 'hit', 'olderThan', 'dryRun', 'chrome', 'noBuild', 'all', 'status', 'help']);
+  const bad = Object.keys(flags).filter((k) => !known.has(k));
+  if (bad.length) console.error(`unknown flag${bad.length > 1 ? 's' : ''} ignored: ${bad.map((k) => '--' + kebab(k)).join(', ')}\nknown flags: ${[...known].map((k) => '--' + kebab(k)).join(' ')}`); }
 const project = fs.realpathSync(path.resolve(flags.project || '.'));
 const cfgFile = path.resolve(flags.config || path.join(project, '.browse-feedback.json'));
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
@@ -25,7 +30,7 @@ const DEFAULTS = { port: 9222, dir: '.browse-feedback', radius: 40, readyPath: '
 const localFile = (c) => path.resolve(project, c.dir || DEFAULTS.dir, 'local.json');
 const layered = () => ({ ...DEFAULTS, ...fileCfg, ...readJson(localFile({ ...DEFAULTS, ...fileCfg })) });   // defaults < .browse-feedback.json < <dir>/local.json (flags on top, below)
 const cfg = layered();
-for (const k of ['port', 'dir', 'url', 'serve', 'urlFromOutput', 'readyPath', 'readyTimeout', 'stateExpr', 'hitTestExpr', 'reloadAfter', 'radius', 'dock', 'bufferSeconds', 'sampleMs', 'epsilon', 'hotkey', 'recordKeys', 'recordDom', 'domKeyframe', 'recordConsole', 'frames', 'frameMs', 'frameWidth', 'frameQuality', 'hiresMs', 'traceMaxKB', 'retention', 'logMaxBytes'])
+for (const k of SETTING_FLAGS)
   if (flags[k] !== undefined) cfg[k] = flags[k];
 if (flags.state) cfg.stateExpr = flags.state;
 if (flags.hit) cfg.hitTestExpr = flags.hit;
@@ -38,7 +43,19 @@ const dir = path.resolve(project, cfg.dir), inbox = path.join(dir, 'inbox.jsonl'
 const qfile = path.join(dir, 'questions.jsonl'), stateFile = path.join(dir, 'state.json'), logFile = path.join(dir, 'server.log');
 const key = crypto.createHash('sha1').update(project).digest('hex').slice(0, 8);   // tab id: window.name = bf:<key>
 const readJsonl = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean) : []);
-const appendTo = (f, o) => { fs.mkdirSync(dir, { recursive: true }); fs.appendFileSync(f, JSON.stringify(o) + '\n'); };
+// Every writer of inbox.jsonl / questions.jsonl (appends here, the rewrite in prune) holds this lock, so a `done` or `ask` appended during a prune is never lost.
+function withLock(fn) {
+  fs.mkdirSync(dir, { recursive: true });
+  const l = path.join(dir, '.lock'), t0 = Date.now();
+  for (;;) {
+    try { fs.mkdirSync(l); break; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    try { if (Date.now() - fs.statSync(l).mtimeMs > 10000) fs.rmSync(l, { recursive: true, force: true }); } catch {}   // stale: its owner died
+    if (Date.now() - t0 > 15000) throw new Error(`lock ${l} busy for 15 s`);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15);
+  }
+  try { return fn(); } finally { fs.rmSync(l, { recursive: true, force: true }); }
+}
+const appendTo = (f, o) => withLock(() => fs.appendFileSync(f, JSON.stringify(o) + '\n'));
 const appendQ = (o) => appendTo(qfile, o), append = (o) => appendTo(inbox, o);
 const readState = () => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return {}; } };
 const writeState = (s) => { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(stateFile, JSON.stringify(s, null, 1)); };
@@ -74,6 +91,8 @@ function prune({ retention, dry = false } = {}) {
     const n = sizeOf(p); out.bytes += n; out.removed.push(`${path.relative(dir, p)} (${what}, ${n} B)`);
     if (!dry) fs.rmSync(p, { recursive: true, force: true });
   };
+  return dry ? body() : withLock(body);
+  function body() {
   const inb = readJsonl(inbox), q = readJsonl(qfile);
   const notes = new Map(inb.filter((e) => e.note !== undefined && e.ts).map((e) => [e.id, e]));
   const handled = new Set(inb.filter((e) => e.note === undefined && (e.status === 'done' || e.status === 'wontfix')).map((e) => e.id));
@@ -102,8 +121,11 @@ function prune({ retention, dry = false } = {}) {
     wr(inbox, keepIn, inb.length); wr(qfile, keepQ, q.length);
   }
   return out;
+  }
 }
-const prunePass = (why) => { try { const r = prune(); if (r.removed.length || r.refused.length) console.error(`prune (${why}): ${r.notes} notes, ${r.lines} lines, ${r.removed.length} paths, ${(r.bytes / 1024).toFixed(0)} KB freed${r.refused.length ? `; refused: ${r.refused.join(', ')}` : ''}`); } catch (e) { console.error('prune failed: ' + e.message); } };
+const seenRefusals = new Set();   // a refusal repeats on every pass; print each distinct one once
+const prunePass = (why) => { try { const r = prune(), fresh = r.refused.filter((x) => !seenRefusals.has(x)); fresh.forEach((x) => seenRefusals.add(x));
+  if (r.removed.length || fresh.length) console.error(`prune (${why}): ${r.notes} notes, ${r.lines} lines, ${r.removed.length} paths, ${(r.bytes / 1024).toFixed(0)} KB freed${fresh.length ? `; refused: ${fresh.join(', ')}` : ''}`); } catch (e) { console.error('prune failed: ' + e.message); } };
 
 async function ensureChrome() {
   if (await cdpUp()) return 'reused chrome on ' + cfg.port;
@@ -141,6 +163,10 @@ async function ensureServer(st) {
   }
   return url;
 }
+const watchServe = () => {   // report a dead serve child once, whether or not url was given (the viewer just stops answering otherwise)
+  let told = false;
+  setInterval(() => { const sv = readState().server; if (sv && !alive(sv.pid) && !told) { told = true; console.error(`serve command exited (pid ${sv.pid}, \`${sv.cmd}\`); the page will stop answering. See ${path.relative(process.cwd(), logFile)}; fix it, then run browse start again`); } else if (sv && alive(sv.pid)) told = false; }, 2000);
+};
 const connect = async () => {
   let browser;
   try { browser = await chromium.connectOverCDP(`http://127.0.0.1:${cfg.port}`); }
@@ -219,6 +245,9 @@ async function bridge(ctx, page) {
   if (cdp && cfg.frames) spin('lo', 'loMs', () => cfg.frameWidth, () => cfg.frameQuality);
   if (cdp && cfg.hiresMs > 0) spin('hi', 'hiMs', () => 4096, () => 80);
   const pending = new Map();   // id -> everything captured at hotkey time, waiting for the note text
+  // a reload or close while the note dialog is open destroys the dialog: its captured files would stay forever
+  const dropPending = () => { for (const e of pending.values()) for (const f of [e.shot, e.crop]) fs.rmSync(f, { force: true }); pending.clear(); };
+  page.on('load', dropPending); page.on('close', dropPending);
   const sess = await ctx.newCDPSession(page), bname = '__bf_' + key;
   const handle = async (p) => {
     if (p.sync) { push(); const c = live(); return { prefs: { dock: c.dock, bannerCollapsed: c.bannerCollapsed, bannerSize: c.bannerSize } }; }
@@ -241,7 +270,10 @@ async function bridge(ctx, page) {
       await safe(async () => {
         await page.evaluate((pts) => window.__bf.mark(pts), [[s.x, s.y], ...(s.x2 != null ? [[s.x2, s.y2]] : [])]);
         await page.screenshot({ path: shot });
-        if (cfg.domKeyframe) aria = await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => undefined);
+        if (cfg.domKeyframe) {
+          aria = await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => undefined);
+          if (aria !== undefined) aria = await page.evaluate((t) => window.__bf.redactAria(t), aria).catch(() => undefined);   // secret field values masked; if that fails, no aria at all
+        }
         const W = s.viewport.w, H = s.viewport.h, S = 300, cx = s.x2 != null ? (s.x + s.x2) / 2 : s.x, cy = s.y2 != null ? (s.y + s.y2) / 2 : s.y;
         const x0 = Math.max(0, Math.min(W - S, Math.round(cx - S / 2))), y0 = Math.max(0, Math.min(H - S, Math.round(cy - S / 2)));
         await page.screenshot({ path: crop, clip: { x: x0, y: y0, width: Math.min(S, W), height: Math.min(S, H) } });
@@ -302,6 +334,7 @@ async function bridge(ctx, page) {
 }
 
 const watch = (all) => {
+  watchServe();
   let off = all ? 0 : (fs.existsSync(inbox) ? fs.statSync(inbox).size : 0), buf = '';
   const pump = () => {
     if (!fs.existsSync(inbox)) return;
@@ -339,7 +372,7 @@ if (cmd === 'start') {
     if (page.url() === 'about:blank') await page.goto(url);
     await page.bringToFront();
     if (await page.evaluate(() => !!window.__bf).catch(() => false)) await page.reload({ waitUntil: 'load' });   // a left-over overlay from a dead bridge: start clean
-    prunePass('start'); setInterval(() => prunePass('periodic'), 5 * 60 * 1000);
+    watchServe(); prunePass('start'); setInterval(() => prunePass('periodic'), 5 * 60 * 1000);
     await bridge(c.ctx, page);
     st.bridge = process.pid; writeState(st);
     const bye = () => { const s = readState(); if (s.bridge === process.pid) { delete s.bridge; writeState(s); } process.exit(0); };
@@ -366,6 +399,8 @@ if (cmd === 'start') {
   }
   fs.rmSync(stateFile, { force: true });
   console.log('stopped');
+} else if (cmd === 'config') {
+  console.log(JSON.stringify(cfg, null, 1));
 } else if (cmd === 'watch') {
   watch(!!flags.all);
 } else if (cmd === 'reload') {
@@ -403,6 +438,7 @@ if (cmd === 'start') {
   watch [--all]              print new notes only (no bridge)
   ask NOTE_ID TEXT           question in the page banner (the user replies with an ordinary note; its openQuestions lists it)
   say TEXT                   status message in the page banner
+  config                     print the effective settings (defaults < .browse-feedback.json < <dir>/local.json < flags)
   hit X Y                    run hitTestExpr at viewport CSS px X,Y and stateExpr on the live tab, print JSON (no note made)
   reload [--no-build] | shot [FILE]
   prune [--older-than 1h] [--dry-run]   delete notes and artifacts older than retention (handled notes only; unhandled ones live 24x longer)
