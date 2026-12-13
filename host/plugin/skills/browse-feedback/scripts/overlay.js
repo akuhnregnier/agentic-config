@@ -3,7 +3,7 @@
 (() => {
   if (window.__bf) return;
   const C = Object.assign({ dock: 'top', bufferSeconds: 5, sampleMs: 100, hotkey: 'alt+shift+F', recordKeys: false, binding: '', recordDom: true, domKeyframe: true, stateExpr: null }, window.__bfCfg || {});
-  // RPC to the controller over a CDP binding named per project (Playwright's exposeBinding shares one global name between all clients on a page, so a second project's bridge would steal replies)
+  // RPC to the CDP client over a CDP binding named per project (Playwright's exposeBinding shares one global name between all clients on a page, so a second project's CDP client would steal replies)
   const pend = new Map(); let seq = 0;
   window.__bfReply = (id, r) => { const f = pend.get(id); pend.delete(id); if (f) f(r); };
   window.__bfSend = (args) => new Promise((res) => { const b = window[C.binding]; if (!b) return res(undefined); const id = ++seq; pend.set(id, res); b(JSON.stringify({ id, args })); });
@@ -239,7 +239,7 @@
     const code = /^[a-z]$/.test(H.key) ? 'key' + H.key : /^\d$/.test(H.key) ? 'digit' + H.key : H.key;   // by code: Alt rewrites e.key on macOS
     return e.code.toLowerCase() === code || e.key.toLowerCase() === H.key;
   };
-  // Freeze the pointer, snapshot the buffer and screenshot FIRST (controller), only then show the dialog.
+  // Freeze the pointer, snapshot the buffer and screenshot FIRST (CDP client), only then show the dialog.
   const note = async () => {
     if (dlg || busy) return;
     if (!last) { say('move the pointer over the page first'); return; }

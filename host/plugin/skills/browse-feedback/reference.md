@@ -2,6 +2,8 @@
 
 Lookup tables. Setting names are camelCase keys; each is also a `--kebab-case` flag.
 
+**CDP client**: the Node process started by `browse start` (`scripts/browse.mjs`) that attaches to Chrome over the Chrome DevTools Protocol, talks to the in-page overlay, and writes notes and artifacts to disk. Everywhere else in these docs, "CDP client" means this process.
+
 ## Settings
 
 Precedence, lowest to highest: built-in default < `<project>/.browse-feedback.json` (committed, shared) < `<dir>/local.json` (gitignored, per user, written by the page for `dock` and banner state) < flag. Put project preferences in `.browse-feedback.json`; the user never has to repeat them. Never edit the committed file for a personal runtime choice.
@@ -28,14 +30,14 @@ Precedence, lowest to highest: built-in default < `<project>/.browse-feedback.js
 | `frameMs`, `frameWidth`, `frameQuality` | 500, 480, 40 | frame interval (ms), width (CSS px), JPEG quality. Same back-off as `sampleMs`. Measured: ~50 ms per capture on a Retina window, ~10 KB per frame; 250 ms tripped the back-off, hence 500. |
 | `hiresMs` | 2000 | full-size JPEG every N ms in the window (0 = off); ~90 KB each. Exists for text and fine detail. |
 | `traceMaxKB` | 2048 | cap for `state.json`; over it, the oldest half of the samples is thinned repeatedly (first and last stay). |
-| `retention` | `1h` | notes and artifacts older than this are deleted by the controller (seconds, `30m`, `1h`, `2d`, or `off`/0). Exists so disk cannot fill. Turn it off only to archive a session. Notes still `new` (no `done`/`wontfix`) and notes with an open question survive until 24x retention. Age = the note's own `ts`. |
+| `retention` | `1h` | notes and artifacts older than this are deleted by the CDP client (seconds, `30m`, `1h`, `2d`, or `off`/0). Exists so disk cannot fill. Turn it off only to archive a session. Notes still `new` (no `done`/`wontfix`) and notes with an open question survive until 24x retention. Age = the note's own `ts`. |
 | `logMaxBytes` | 5 MiB | `server.log` is trimmed to its newest half above this (checked with every prune, also with `retention` off; 0 = never). |
 | `port`, `dir` | 9222, `.browse-feedback` | Chrome debug port (several projects share one Chrome, one tab each), state dir. |
 | `reloadAfter` | none | shell command `browse reload` runs first (rebuild). |
 
 Unknown flags are ignored with a warning on stderr that lists the known ones (a typo such as `--buffer-secs` does not change anything). `browse config` prints the effective settings after layering. Tests: `node --test scripts/test/` in the skill dir (node only; the browser tests skip without Chrome).
 
-Where settable: every row in `.browse-feedback.json`, in `local.json` and as a flag; the page writes only `dock`, `bannerCollapsed` (true|false), `bannerSize` (`normal`|`max`) to `local.json` (the controller drops every other key, because page scripts can reach that channel). Overlay-side settings (`hotkey`, `bufferSeconds`, `sampleMs`, `recordKeys`, `recordDom`, `domKeyframe`, `stateExpr`) apply on the next page load.
+Where settable: every row in `.browse-feedback.json`, in `local.json` and as a flag; the page writes only `dock`, `bannerCollapsed` (true|false), `bannerSize` (`normal`|`max`) to `local.json` (the CDP client drops every other key, because page scripts can reach that channel). Overlay-side settings (`hotkey`, `bufferSeconds`, `sampleMs`, `recordKeys`, `recordDom`, `domKeyframe`, `stateExpr`) apply on the next page load.
 
 ## Channels: what each one shows
 
@@ -120,7 +122,7 @@ bitmap dist    -> CSS px          d / canvas.scaleX
 - **Form**: expression form is wrapped as `new Function('x','y','r','canvas', 'return (' + EXPR + ')')`, so it must be ONE expression (no `const`/statements; use an IIFE). If the value is a function it is called once with `{x,y,r,canvas}`. Both forms may return a Promise (awaited) and run in the page's main world with full access to `window` globals; `x2,y2` are not variables.
 - **Timing**: at the hotkey press, before the dialog exists, in this order: `state`, `hit`, `hitEnd`, then the screenshots (overlay hidden, only the pointer marker drawn). `canvas` is measured at the same moment. The app keeps receiving every pointer event, so after a drag `hit`/`hitEnd` describe the app AFTER the drag; the state before it is in `traces/<id>/state.json`.
 - **`hit` and `hitEnd`**: the hotkey is a `point` note (`hit` at the pointer). If a drag ended within 3 s before the hotkey it is a `drag` note: `x,y` = pointer-down, `x2,y2` = pointer-up, `hit` at the down point, `hitEnd` at the up point (both evaluated now).
-- **`stateExpr`**: `(0, eval)(expr)` in the page's global scope: a plain expression, no `x,y,r,canvas`, no per-point input; globals via `window`; may return a Promise. The recorder runs it IN the page every `sampleMs` (a page CSP that forbids `eval` shows up as `recorderError` in the trace), the controller once more at the hotkey (`state`). `browse hit` runs it now. Keep it cheap and JSON-small: it runs ~10 times a second.
+- **`stateExpr`**: `(0, eval)(expr)` in the page's global scope: a plain expression, no `x,y,r,canvas`, no per-point input; globals via `window`; may return a Promise. The recorder runs it IN the page every `sampleMs` (a page CSP that forbids `eval` shows up as `recorderError` in the trace), the CDP client once more at the hotkey (`state`). `browse hit` runs it now. Keep it cheap and JSON-small: it runs ~10 times a second.
 - **Return value**: anything JSON-serialisable lands verbatim in the inbox (`hit`, `hitEnd`, `state`) and, for `stateExpr`, in every recorder sample. It is JSON round-tripped: `undefined` makes the key absent, `NaN`/`Infinity` become `null`, `Map`/`Set` become `{}`, functions vanish, `Date` becomes an ISO string, a DOM node becomes `"ref:<Node>"`.
 - **Failure**: a throw, syntax error, circular structure or `BigInt` never loses the note: the field becomes `{"error": "<message and stack>"}`.
 
@@ -161,7 +163,7 @@ Function form, echoing the inputs (handy to see what you get): `({x, y, r, canva
 - A `serve` child that dies is reported on stderr of `browse start` and `browse watch` within a few seconds, also when `url` is set.
 - Hotkey: pointer frozen, buffer snapshot, state, hit, screenshots, all before the dialog opens. Enter sends, Shift+Enter newline, Esc cancels (the captured files are deleted).
 - Banner (agent output only): count badge, collapse to a strip, big/small, dock cycle; dismiss is per item. State persists in `local.json`.
-- The controller talks to the page over a CDP binding named per project, so several projects share one Chrome without crossing replies.
+- The CDP client talks to the page over a CDP binding named per project, so several projects share one Chrome without crossing replies.
 
 ## Example: sgui (illustration only; lives in the sgui repo, not here)
 

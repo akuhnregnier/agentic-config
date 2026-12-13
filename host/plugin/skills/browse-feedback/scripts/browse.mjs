@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// browse-feedback controller. Run `browse` with no arguments for usage.
+// browse-feedback CDP client. Run `browse` with no arguments for usage.
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -189,7 +189,7 @@ const hitAt = (page, x, y, info) => (cfg.hitTestExpr ? safe(() => page.evaluate(
   return typeof v === 'function' ? v({ x, y, r, canvas }) : v;
 }, [cfg.hitTestExpr, x, y, cfg.radius, info?.canvas ?? null])) : null);
 
-async function bridge(ctx, page) {
+async function cdpClient(ctx, page) {
   fs.mkdirSync(shots, { recursive: true });
   const live = () => { const c = layered(); if (flags.dock !== undefined) c.dock = flags.dock; return c; };
   const overlay = () => {
@@ -206,11 +206,11 @@ async function bridge(ctx, page) {
   const push = () => { page.evaluate((l) => window.__bf?.setItems(l), items()).catch(() => {}); };
   const sig = () => [qfile, inbox].map((f) => (fs.existsSync(f) ? fs.statSync(f).size : 0)).join();
   let last = sig(); setInterval(() => { const s = sig(); if (s !== last) { last = s; push(); } }, 300);
-  const clog = [];   // console + page errors, last bufferSeconds, controller memory only
+  const clog = [];   // console + page errors, last bufferSeconds, CDP client memory only
   const addLog = (level, text) => { const now = Date.now(); clog.push({ t: now, level, text: String(text).slice(0, 400) }); while (clog.length && (clog[0].t < now - cfg.bufferSeconds * 1000 || clog.length > 300)) clog.shift(); };
   page.on('console', (m) => { const l = m.type() === 'warning' ? 'warn' : m.type(); if (consoleLevels.includes(l)) addLog(l, m.text()); });
   page.on('pageerror', (e) => { if (consoleLevels.includes('error')) addLog('error', 'uncaught: ' + (e.message || e)); });
-  // rolling frames: low-res every frameMs, hi-res every hiresMs, JPEG via CDP, controller memory only; backs off like the state sampler
+  // rolling frames: low-res every frameMs, hi-res every hiresMs, JPEG via CDP, CDP client memory only; backs off like the state sampler
   const fr = { active: 0, lo: [], hi: [], loMs: cfg.frameMs, hiMs: cfg.hiresMs, loCost: 0, hiCost: 0, loN: 0, hiN: 0, loBytes: 0, hiBytes: 0, backoffs: 0, paused: false };
   const cdp = (cfg.frames || cfg.hiresMs > 0) ? await ctx.newCDPSession(page).catch(() => null) : null;
   const grab = async (width, quality) => {
@@ -358,10 +358,10 @@ if (cmd === 'start') {
   const url = await ensureServer(st);
   await waitReady(url, +cfg.readyTimeout);
   st.url = url; st.port = cfg.port; st.key = key;
-  if (st.bridge && alive(st.bridge) && st.bridge !== process.pid) {
-    console.error(`reusing running bridge (pid ${st.bridge}) for ${project}; watching ${path.relative(project, inbox)}`);
+  if (st.cdpClient && alive(st.cdpClient) && st.cdpClient !== process.pid) {
+    console.error(`reusing running CDP client (pid ${st.cdpClient}) for ${project}; watching ${path.relative(project, inbox)}`);
     watch(false);
-    setInterval(() => { const b = readState().bridge; if (!b || !alive(b)) { console.error('bridge gone'); process.exit(0); } }, 1000);
+    setInterval(() => { const b = readState().cdpClient; if (!b || !alive(b)) { console.error('CDP client gone'); process.exit(0); } }, 1000);
   } else {
     const c = await connect();
     let page = await c.tab();
@@ -372,11 +372,11 @@ if (cmd === 'start') {
     }
     if (page.url() === 'about:blank') await page.goto(url);
     await page.bringToFront();
-    if (await page.evaluate(() => !!window.__bf).catch(() => false)) await page.reload({ waitUntil: 'load' });   // a left-over overlay from a dead bridge: start clean
+    if (await page.evaluate(() => !!window.__bf).catch(() => false)) await page.reload({ waitUntil: 'load' });   // a left-over overlay from a dead CDP client: start clean
     watchServe(); prunePass('start'); setInterval(() => prunePass('periodic'), 5 * 60 * 1000);
-    await bridge(c.ctx, page);
-    st.bridge = process.pid; writeState(st);
-    const bye = () => { const s = readState(); if (s.bridge === process.pid) { delete s.bridge; writeState(s); } process.exit(0); };
+    await cdpClient(c.ctx, page);
+    st.cdpClient = process.pid; writeState(st);
+    const bye = () => { const s = readState(); if (s.cdpClient === process.pid) { delete s.cdpClient; writeState(s); } process.exit(0); };
     for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, bye);
     c.browser.on('disconnected', bye);
     page.on('close', () => { console.error('tab closed; run browse start again'); bye(); });
@@ -385,7 +385,7 @@ if (cmd === 'start') {
   }
 } else if (cmd === 'stop') {
   const st = readState();
-  if (st.bridge && alive(st.bridge)) process.kill(st.bridge, 'SIGTERM');
+  if (st.cdpClient && alive(st.cdpClient)) process.kill(st.cdpClient, 'SIGTERM');
   if (st.server && alive(st.server.pid)) killGroup(st.server.pid);
   if (await cdpUp()) {
     try {   // never close the last tab: a window-less Chrome cannot be attached to again
@@ -435,8 +435,8 @@ if (cmd === 'start') {
   console.log(`usage: browse <cmd> [--project DIR] [--port 9222]
   start [--url U | --serve CMD] [--url-from-output RE] [--state EXPR] [--hit EXPR]
         ensure Chrome + server + tab + overlay, then print one line per note (run in background; idempotent)
-  stop [--chrome]            kill this project's bridge, server and tab (--chrome also quits the shared Chrome)
-  watch [--all]              print new notes only (no bridge)
+  stop [--chrome]            kill this project's CDP client, server and tab (--chrome also quits the shared Chrome)
+  watch [--all]              print new notes only (no CDP client)
   ask NOTE_ID TEXT           question in the page banner (the user replies with an ordinary note; its openQuestions lists it)
   say TEXT                   status message in the page banner
   config                     print the effective settings (defaults < .browse-feedback.json < <dir>/local.json < flags)
