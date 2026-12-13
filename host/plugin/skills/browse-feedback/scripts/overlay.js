@@ -7,7 +7,6 @@
   const pend = new Map(); let seq = 0;
   window.__bfReply = (id, r) => { const f = pend.get(id); pend.delete(id); if (f) f(r); };
   window.__bfSend = (args) => new Promise((res) => { const b = window[C.binding]; if (!b) return res(undefined); const id = ++seq; pend.set(id, res); b(JSON.stringify({ id, args })); });
-  const SEND = () => window.__bfSend;
   const DOCKS = ['top', 'right', 'bottom', 'left'];
   const prefs = { dock: DOCKS.includes(C.dock) ? C.dock : 'top', collapsed: !!C.bannerCollapsed, size: C.bannerSize === 'max' ? 'max' : 'normal' };
   let items = [], root, banner, toast, dlg, dlgKey = null, busy = false, last = null;
@@ -174,7 +173,7 @@
   };
 
   // ---------------------------------------------------------------- banner (agent output only)
-  const save = () => SEND()?.({ pref: { dock: prefs.dock, bannerCollapsed: prefs.collapsed, bannerSize: prefs.size } });
+  const save = () => window.__bfSend({ pref: { dock: prefs.dock, bannerCollapsed: prefs.collapsed, bannerSize: prefs.size } });
   const ensure = () => {
     if (root && root.isConnected) return;
     root = document.createElement('div'); root.setAttribute('data-bf-root', '');
@@ -207,7 +206,7 @@
       d.setAttribute('data-bf-item', i.id); d.setAttribute('data-kind', i.kind);
       if (i.excerpt) mk('div', 'font-size:11px;color:#666;', d).textContent = 're: ' + i.excerpt;
       const x = mk('button', 'font:inherit;cursor:pointer;float:right;margin-left:6px;', d); x.textContent = 'dismiss'; x.setAttribute('data-bf', 'dismiss');
-      x.onclick = () => { i.dismissed = true; SEND()?.({ dismiss: i.id }); render(); };
+      x.onclick = () => { i.dismissed = true; window.__bfSend({ dismiss: i.id }); render(); };
       mk('div', 'white-space:pre-wrap;', d).textContent = (i.kind === 'question' ? 'Q: ' : '') + i.text;
     }
   };
@@ -224,11 +223,11 @@
     ta.focus();
     const close = () => { dlg.remove(); dlg = null; dlgKey = null; };
     dlgKey = async (k) => {
-      if (k.key === 'Escape') { close(); SEND()({ cancel: id }); }
+      if (k.key === 'Escape') { close(); window.__bfSend({ cancel: id }); }
       else if (k.key === 'Enter' && !k.shiftKey) {
         k.preventDefault();
         const note = ta.value.trim(); if (!note) return;
-        close(); await SEND()({ note, id });
+        close(); await window.__bfSend({ note, id });
       }
     };
   };
@@ -250,7 +249,7 @@
       const p = { ...last }, snap = await snapshot();
       const d = [...snap.events].reverse().find((e) => e.type === 'drag' && snap.now - e.t < 3000);   // a drag that just ended: note it as a drag
       const ev = d ? { type: 'drag', x: d.x, y: d.y, x2: d.x2, y2: d.y2 } : { type: 'point', x: p.x, y: p.y };
-      const id = await SEND()({ shoot: { ...ev, pointer: p, url: location.href, viewport: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
+      const id = await window.__bfSend({ shoot: { ...ev, pointer: p, url: location.href, viewport: { w: innerWidth, h: innerHeight, dpr: devicePixelRatio },
         info: info(ev.x, ev.y), info2: ev.x2 != null ? info(ev.x2, ev.y2) : undefined, snap } });
       if (id === null) say('capture failed (see the browse start output); try again');
       else openDialog(id, p);
@@ -276,7 +275,7 @@
   };
   const boot = async () => {
     ensure();
-    const r = await SEND()?.({ sync: true });
+    const r = await window.__bfSend({ sync: true });
     if (r && r.prefs) { if (DOCKS.includes(r.prefs.dock)) prefs.dock = r.prefs.dock; prefs.collapsed = !!r.prefs.bannerCollapsed; prefs.size = r.prefs.bannerSize === 'max' ? 'max' : 'normal'; render(); }
     loop();
   };

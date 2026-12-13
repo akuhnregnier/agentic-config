@@ -170,3 +170,4 @@ Function form, echoing the inputs (handy to see what you get): `({x, y, r, canva
 ```
 
 `window.__sgui` exists only in a `--features test-hooks` build (`just build-e2e` into `target/e2e-dist`), so the project needs a recipe that serves that build (e.g. `serve-hooks`) before `serve` can point at it, and a `hitTestExpr` (nodes in the snapshot carry `sx, sy, r`, so `({x,y,r}) => window.__sgui.snapshot().nodes.filter(n => Math.hypot(n.sx-x, n.sy-y) < n.r + r)` works). Exact output pattern of `just serve` is unchecked.
+- The binding is reachable by any script in the page (the overlay shares its JS world), so a hostile page script could forge notes or trigger captures; a secret binding name would not help. Use the viewer only on pages whose scripts you trust. At most 5 captures wait for their note text; older ones are discarded.

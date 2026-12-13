@@ -197,14 +197,11 @@ async function bridge(ctx, page) {
     const pub = { dock: c.dock, bannerCollapsed: !!c.bannerCollapsed, bannerSize: c.bannerSize, bufferSeconds: cfg.bufferSeconds, sampleMs: cfg.sampleMs, hotkey: cfg.hotkey, recordKeys: cfg.recordKeys, binding: '__bf_' + key, recordDom: cfg.recordDom, domKeyframe: cfg.domKeyframe, stateExpr: cfg.stateExpr || null };
     return `window.__bfCfg=${JSON.stringify(pub)};\nif (!window.name) window.name = 'bf:${key}';\n` + fs.readFileSync(path.join(here, 'overlay.js'), 'utf8');
   };
-  const open = () => {   // questions not yet dismissed in the page
-    const q = readJsonl(qfile), gone = new Set(q.filter((e) => e.kind === 'dismiss').map((e) => e.ref));
-    return q.filter((e) => e.kind === 'question' && !gone.has(e.id)).map((e) => e.id);
-  };
+  const undismissed = () => { const q = readJsonl(qfile), gone = new Set(q.filter((e) => e.kind === 'dismiss').map((e) => e.ref)); return q.filter((e) => !gone.has(e.id)); };
+  const open = () => undismissed().filter((e) => e.kind === 'question').map((e) => e.id);   // questions not yet dismissed in the page
   const items = () => {
-    const q = readJsonl(qfile), gone = new Set(q.filter((e) => e.kind === 'dismiss').map((e) => e.ref)), inb = readJsonl(inbox);
-    const note = (id) => inb.find((e) => e.id === id)?.note?.slice(0, 80);
-    return q.filter((e) => (e.kind === 'question' || e.kind === 'status') && !gone.has(e.id)).slice(-8).map((e) => ({ ...e, excerpt: note(e.ref) }));
+    const inb = readJsonl(inbox), note = (id) => inb.find((e) => e.id === id)?.note?.slice(0, 80);
+    return undismissed().filter((e) => e.kind === 'question' || e.kind === 'status').slice(-8).map((e) => ({ ...e, excerpt: note(e.ref) }));
   };
   const push = () => { page.evaluate((l) => window.__bf?.setItems(l), items()).catch(() => {}); };
   const sig = () => [qfile, inbox].map((f) => (fs.existsSync(f) ? fs.statSync(f).size : 0)).join();
@@ -280,6 +277,7 @@ async function bridge(ctx, page) {
       });
       await page.evaluate(() => window.__bf.unmark()).catch(() => {});
       fr.paused = false;
+      while (pending.size >= 5) { const [k, e] = pending.entries().next().value; pending.delete(k); for (const f of [e.shot, e.crop]) fs.rmSync(f, { force: true }); }   // the page can call this binding at will: bound what it can park on disk
       pending.set(id, { sealed, aria, consoleLog: clog.filter((c) => c.t >= s.snap.now - cfg.bufferSeconds * 1000), s, state, hit, hit2, shot, crop, openQuestions: open() });
       return id;
     }
