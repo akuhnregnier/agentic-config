@@ -74,6 +74,8 @@ Limits: the change log is generic and does not know what matters; samples can mi
 
 The .md change log lists the change between EVERY consecutive pair of samples (`t-2.3s path: old -> new`), so a multi-step drag is a sequence of positions. Arrays of objects are matched by an `id`, `key` or `name` field when every item has a unique one (path `nodes[id=n3].x`), else by index; failure mode: ids that repeat or change make items look removed and added, or the wrong item the same one. When many paths change in one sample they are grouped (`412 paths under nodes[*].x changed, max |delta| 3.1`); groups of 3 or fewer paths and numeric outliers (moved over 5x the group median) are listed individually so a lone change (selection, mode) is never hidden in a count.
 
+All CDP captures (low-res frames, hires frames, the note's screenshot and crop) run strictly one at a time: a `Page.captureScreenshot` with a clip scale briefly overrides the device metrics, and two overlapping ones used to leave the page laid out at the frame width (~480 px) with broken shots. Regression test: `scripts/test/browse.test.mjs` ("a note taken right after start").
+
 Disk per note (measured, 60 animated nodes): about 90 KB shots, 10 KB .md, 110 KB `state.json` (1000 changing fields: ~1 MB), ~100 KB frames and sheet, ~90 KB per hires frame (default window 2-3).
 
 ## Coordinate spaces and hit-test contract (hitTestExpr, stateExpr)

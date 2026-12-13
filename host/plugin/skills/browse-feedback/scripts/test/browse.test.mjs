@@ -163,3 +163,41 @@ test('note dialog: app capture-phase key handlers do not see typing, Enter still
     assert.ok((await page.evaluate(() => window.__seen)).some((s) => s.startsWith('keydown:x')), 'app gets keys again after the dialog closes');
   });
 });
+
+test('regression: a note taken right after start (frames on) leaves the page at full size and the shots full size', { skip: !chromePath && 'no Chrome' }, async () => {
+  // Overlapping Page.captureScreenshot calls with a clip scale (lo + hi frames, hotkey screenshot) used to leave the emulated device
+  // metrics at the frame width (~480 px): page shrunk, screenshot and crop broken.
+  const { chromium } = await import('playwright-core');
+  const http = await import('node:http');
+  const srv = http.createServer((_, r) => { r.setHeader('content-type', 'text/html'); r.end('<body style="margin:0"><canvas id=c width=1200 height=900 style="width:100vw;height:100vh"></canvas><script>const x=document.getElementById("c").getContext("2d");(function f(){x.fillStyle="hsl("+(Date.now()/9%360)+",70%,50%)";x.fillRect(0,0,1200,900);requestAnimationFrame(f)})()</script></body>'); });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const port = 19000 + Math.floor(Math.random() * 900), project = tmp(), chrome = process.env.CHROME || chromePath;
+  const child = spawn('node', [BROWSE, 'start', '--project', project, '--url', `http://127.0.0.1:${srv.address().port}/`, '--port', String(port), '--frame-ms', '100', '--hires-ms', '200'], { env: { ...process.env, CHROME: chrome, XDG_CACHE_HOME: project }, stdio: ['ignore', 'pipe', 'inherit'] });
+  let out = ''; child.stdout.on('data', (d) => { out += d; });
+  let browser;
+  try {
+    for (let i = 0; i < 100 && !(await fetch(`http://127.0.0.1:${port}/json/version`).then(() => true, () => false)); i++) await new Promise((r) => setTimeout(r, 200));
+    browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+    let page; for (let i = 0; i < 100 && !page; i++) { page = browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().startsWith('http://127.0.0.1')); await new Promise((r) => setTimeout(r, 100)); }
+    await page.waitForFunction(() => window.__bf, null, { timeout: 30000 });
+    const full = await page.evaluate(() => innerWidth);
+    assert.ok(full > 600, 'test window too small');
+    await page.mouse.move(200, 200);
+    for (let n = 0; n < 4; n++) {   // note after note, as fast as possible
+      await page.keyboard.press('Alt+Shift+KeyF'); await page.waitForSelector('[data-bf-dialog] textarea');
+      await page.keyboard.type('n' + n); await page.keyboard.press('Enter'); await page.waitForSelector('[data-bf-dialog]', { state: 'detached' });
+      assert.equal(await page.evaluate(() => innerWidth), full, 'page layout shrank after note ' + n);
+    }
+    const inbox = path.join(project, D, 'inbox.jsonl'), read = () => (fs.existsSync(inbox) ? fs.readFileSync(inbox, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((n) => n.screenshot) : []);
+    for (let i = 0; i < 50 && read().length < 4; i++) await new Promise((r) => setTimeout(r, 200));
+    const notes = read();
+    assert.ok(notes.length >= 1);
+    for (const nt of notes) {
+      const w = fs.readFileSync(path.join(project, nt.screenshot)).readUInt32BE(16), cw = fs.readFileSync(path.join(project, nt.crop)).readUInt32BE(16);
+      assert.ok(w >= full, `screenshot ${w}px < page ${full}px`); assert.ok(cw >= 300, 'crop width ' + cw);
+    }
+  } finally {
+    await browser?.close().catch(() => {}); child.kill('SIGTERM');
+    spawnSync('node', [BROWSE, 'stop', '--project', project, '--port', String(port), '--chrome']); srv.close();
+  }
+});

@@ -213,9 +213,16 @@ async function cdpClient(ctx, page) {
   // rolling frames: low-res every frameMs, hi-res every hiresMs, JPEG via CDP, CDP client memory only; backs off like the state sampler
   const fr = { active: 0, lo: [], hi: [], loMs: cfg.frameMs, hiMs: cfg.hiresMs, loCost: 0, hiCost: 0, loN: 0, hiN: 0, loBytes: 0, hiBytes: 0, backoffs: 0, paused: false };
   const cdp = (cfg.frames || cfg.hiresMs > 0) ? await ctx.newCDPSession(page).catch(() => null) : null;
+  // Page.captureScreenshot with a clip scale applies a temporary device-metrics override and restores it afterwards. Two overlapping
+  // captures (lo + hi spinners, a frame still in flight after the 2 s race, the hotkey page.screenshot) restore each other's state wrongly
+  // and leave the page laid out at the frame width (~480 px) for good. So ALL captures run one at a time through `exclusive()`.
+  let tail = Promise.resolve();
+  const exclusive = (fn) => { const r = tail.then(fn, fn); tail = r.then(() => {}, () => {}); return r; };
   const grab = async (width, quality) => {
-    const m = await cdp.send('Page.getLayoutMetrics'), v = m.cssVisualViewport;
-    const r = await Promise.race([cdp.send('Page.captureScreenshot', { format: 'jpeg', quality, clip: { x: 0, y: 0, width: v.clientWidth, height: v.clientHeight, scale: Math.min(1, width / v.clientWidth) } }), sleep(2000).then(() => null)]);
+    const r = await Promise.race([exclusive(async () => {   // the lock is held until Chrome answers; only the caller stops waiting after 2 s
+      const m = await cdp.send('Page.getLayoutMetrics'), v = m.cssVisualViewport;
+      return cdp.send('Page.captureScreenshot', { format: 'jpeg', quality, clip: { x: 0, y: 0, width: v.clientWidth, height: v.clientHeight, scale: Math.min(1, width / v.clientWidth) } });
+    }), sleep(2000).then(() => null)]);
     return r && Buffer.from(r.data, 'base64');
   };
   const spin = (kind, intervalKey, width, quality) => {
@@ -266,14 +273,14 @@ async function cdpClient(ctx, page) {
       let aria;
       await safe(async () => {
         await page.evaluate((pts) => window.__bf.mark(pts), [[s.x, s.y], ...(s.x2 != null ? [[s.x2, s.y2]] : [])]);
-        await page.screenshot({ path: shot });
+        await exclusive(() => page.screenshot({ path: shot }));
         if (cfg.domKeyframe) {
           aria = await page.locator('body').ariaSnapshot({ timeout: 3000 }).catch(() => undefined);
           if (aria !== undefined) aria = await page.evaluate((t) => window.__bf.redactAria(t), aria).catch(() => undefined);   // secret field values masked; if that fails, no aria at all
         }
         const W = s.viewport.w, H = s.viewport.h, S = 300, cx = s.x2 != null ? (s.x + s.x2) / 2 : s.x, cy = s.y2 != null ? (s.y + s.y2) / 2 : s.y;
         const x0 = Math.max(0, Math.min(W - S, Math.round(cx - S / 2))), y0 = Math.max(0, Math.min(H - S, Math.round(cy - S / 2)));
-        await page.screenshot({ path: crop, clip: { x: x0, y: y0, width: Math.min(S, W), height: Math.min(S, H) } });
+        await exclusive(() => page.screenshot({ path: crop, clip: { x: x0, y: y0, width: Math.min(S, W), height: Math.min(S, H) } }));
       });
       await page.evaluate(() => window.__bf.unmark()).catch(() => {});
       fr.paused = false;
