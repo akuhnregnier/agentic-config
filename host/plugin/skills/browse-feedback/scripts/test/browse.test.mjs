@@ -113,6 +113,14 @@ test('unknown flags are warned about on stderr with the known list; known ones a
   assert.equal(run(p, ['config', '--radius', '5']).stderr, '');
 });
 
+test('start: a file:// URL fails at once with one stderr line, before any Chrome or server work', () => {
+  const p = tmp(), t0 = Date.now();
+  const r = spawnSync('node', [BROWSE, 'start', '--project', p, '--url', 'file:///tmp/page.html', '--port', '9229'], { encoding: 'utf8', timeout: 10000 });
+  assert.equal(r.status, 2); assert.ok(Date.now() - t0 < 5000, 'took ' + (Date.now() - t0) + 'ms');
+  assert.match(r.stderr, /^unsupported URL protocol file: — serve the folder over http/); assert.equal(r.stderr.trim().split('\n').length, 1);
+  assert.equal(fs.existsSync(path.join(p, D, 'state.json')), false);
+});
+
 // ---------------------------------------------------------------- browser tests (overlay in a real page)
 const chromePath = [process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find((c) => c && fs.existsSync(c));
 async function withPage(html, init, fn) {

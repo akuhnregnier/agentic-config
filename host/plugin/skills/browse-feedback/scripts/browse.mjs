@@ -140,6 +140,10 @@ async function ensureChrome() {
   throw new Error(`chrome did not open port ${cfg.port}`);
 }
 const normUrl = (s) => (/^\d+$/.test(s) ? `http://localhost:${s}` : /^[a-z]+:\/\//i.test(s) ? s : `http://${s}`);
+function checkProtocol(u) {   // waitReady probes with fetch, which only speaks http(s): fail now, not after readyTimeout
+  const proto = new URL(u).protocol;
+  if (proto !== 'http:' && proto !== 'https:') { console.error(`unsupported URL protocol ${proto} — serve the folder over http (e.g. python3 -m http.server) and pass that URL`); process.exit(2); }
+}
 async function waitReady(url, secs) {
   const probe = new URL(cfg.readyPath || '', url).href;
   for (let i = 0; i < secs * 5; i++) { try { await fetch(probe); return; } catch {} await sleep(200); }
@@ -360,9 +364,11 @@ const watch = (all) => {
 const killGroup = (pid, sig = 'SIGTERM') => { try { process.kill(-pid, sig); } catch { try { process.kill(pid, sig); } catch {} } };
 
 if (cmd === 'start') {
+  if (cfg.url) checkProtocol(normUrl(cfg.url));
   console.error(await ensureChrome());
   const st = readState();
   const url = await ensureServer(st);
+  checkProtocol(url);
   await waitReady(url, +cfg.readyTimeout);
   st.url = url; st.port = cfg.port; st.key = key;
   if (st.cdpClient && alive(st.cdpClient) && st.cdpClient !== process.pid) {

@@ -10,7 +10,7 @@ The user presses a hotkey in a real Chrome window and types a note; you receive 
 ## Start
 
 1. Once per machine: `npm i` in this skill dir (`playwright-core` only).
-2. Pick the URL: `--url U`, or a `serve` command plus `urlFromOutput` in the config.
+2. Pick the URL: `--url U`, or a `serve` command plus `urlFromOutput` in the config. Only http(s) URLs work (the readiness probe uses `fetch`), so a `file://` page fails at once: serve the folder over http, e.g. `python3 -m http.server`.
 3. Run `browse start` with Bash `run_in_background` and watch it with Monitor: one line per note. Idempotent. On failure read `.browse-feedback/server.log`.
 4. Tell the user: the pointer stays on the app as normal; press Alt+Shift+F (or the configured `hotkey`) over the spot, type, Enter. Esc cancels.
 5. Add `.browse-feedback/` to the project's `.gitignore`.
