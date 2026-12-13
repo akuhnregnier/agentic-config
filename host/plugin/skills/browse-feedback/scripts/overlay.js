@@ -147,7 +147,7 @@
       const r = el.getBoundingClientRect();
       if (r.width <= 0 || r.height <= 0 || r.right < 0 || r.bottom < 0 || r.left > vw || r.top > vh || getComputedStyle(el).visibility === 'hidden') continue;
       if (out.length >= MAX) { more++; continue; }
-      const val = 'value' in el && el.value !== '' && /^(input|select|textarea)$/.test(tag) ? ` value=${JSON.stringify(clip(el.value, 40))}` : '';
+      const val = 'value' in el && el.value !== '' && /^(input|select|textarea)$/.test(tag) ? ` value=${el.type === 'password' ? '"***"' : JSON.stringify(clip(el.value, 40))}` : '';
       out.push(`${tid ? `[data-testid=${tid}]` : tag + (el.id ? '#' + el.id : '')}${tid ? ' ' + tag : ''}${role ? ' role=' + role : ''}${own ? ' ' + JSON.stringify(clip(own, 60)) : ''}${val} @${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}`);
     }
     if (more) out.push(`... ${more} more visible elements`);
@@ -244,8 +244,7 @@
   }, true);
 
   window.__bf = {
-    say, info: (x, y) => { ensure(); return info(x, y); }, stats: () => ({ ...rec, samples: rec.samples.length, trail: rec.trail.length, events: rec.events.length, keys: rec.keys.length, dom: rec.dom.length, base, cap, bufferMs: rec.samples.length ? Date.now() - rec.samples[0].t : 0 }),
-    snapshot, sheet, prefs: () => ({ ...prefs }),
+    say, info: (x, y) => { ensure(); return info(x, y); }, snapshot, sheet,
     setItems(l) { const gone = new Set(items.filter((i) => i.dismissed).map((i) => i.id)); items = l.map((i) => ({ ...i, dismissed: i.dismissed || gone.has(i.id) })); ensure(); render(); },
     // hide all overlay chrome, draw pointer markers for screenshots
     mark(pts) { ensure(); root.style.visibility = 'hidden';

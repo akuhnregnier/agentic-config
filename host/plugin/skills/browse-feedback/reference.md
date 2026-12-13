@@ -23,17 +23,17 @@ Precedence, lowest to highest: built-in default < `<project>/.browse-feedback.js
 | `recordKeys` | false | log key names in the buffer (never from input, textarea, select, contenteditable). Off because keystrokes are private. |
 | `recordDom` | true | MutationObserver log (text, attributes, add/remove; bursts over 20 mutations become counts per selector). Exists to see structure changes `stateExpr` does not hold. |
 | `domKeyframe` | true | at the hotkey: compact digest of visible elements, full serialized DOM (`dom.html`, 1 MiB cap) and aria tree. |
-| `recordConsole` | `error,warn` | console levels kept for the window (`all`, `off`, or a comma list); uncaught page errors always count as `error`. Exists because failures often show only there. |
+| `recordConsole` | `error,warn` | console levels kept for the window (`all`, `off`, or a comma list); uncaught page errors are logged as `error` when `error` is among the levels. Exists because failures often show only there. |
 | `frames` | true | low-res JPEG frames every `frameMs`, sealed at the hotkey into a contact sheet. Exists for the visual story of the window. |
 | `frameMs`, `frameWidth`, `frameQuality` | 500, 480, 40 | frame interval (ms), width (CSS px), JPEG quality. Same back-off as `sampleMs`. Measured: ~50 ms per capture on a Retina window, ~10 KB per frame; 250 ms tripped the back-off, hence 500. |
 | `hiresMs` | 2000 | full-size JPEG every N ms in the window (0 = off); ~90 KB each. Exists for text and fine detail. |
 | `traceMaxKB` | 2048 | cap for `state.json`; over it, the oldest half of the samples is thinned repeatedly (first and last stay). |
 | `retention` | `1h` | notes and artifacts older than this are deleted by the controller (seconds, `30m`, `1h`, `2d`, or `off`/0). Exists so disk cannot fill. Turn it off only to archive a session. Notes still `new` (no `done`/`wontfix`) and notes with an open question survive until 24x retention. Age = the note's own `ts`. |
-| `logMaxBytes` | 5 MiB | `server.log` is trimmed to its newest half above this. |
+| `logMaxBytes` | 5 MiB | `server.log` is trimmed to its newest half above this (checked with every prune, also with `retention` off; 0 = never). |
 | `port`, `dir` | 9222, `.browse-feedback` | Chrome debug port (several projects share one Chrome, one tab each), state dir. |
 | `reloadAfter` | none | shell command `browse reload` runs first (rebuild). |
 
-Where settable: every row in `.browse-feedback.json`, in `local.json` and as a flag; the page writes only `dock`, `bannerCollapsed` (true|false), `bannerSize` (`normal`|`max`) to `local.json`. Overlay-side settings (`hotkey`, `bufferSeconds`, `sampleMs`, `recordKeys`, `recordDom`, `domKeyframe`, `stateExpr`) apply on the next page load.
+Where settable: every row in `.browse-feedback.json`, in `local.json` and as a flag; the page writes only `dock`, `bannerCollapsed` (true|false), `bannerSize` (`normal`|`max`) to `local.json` (the controller drops every other key, because page scripts can reach that channel). Overlay-side settings (`hotkey`, `bufferSeconds`, `sampleMs`, `recordKeys`, `recordDom`, `domKeyframe`, `stateExpr`) apply on the next page load.
 
 ## Channels: what each one shows
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// browse-feedback: serve | watch | reload | shot | say | done.  Run `node feedback.mjs` for usage.
+// browse-feedback controller. Run `browse` with no arguments for usage.
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -21,7 +21,6 @@ const project = fs.realpathSync(path.resolve(flags.project || '.'));
 const cfgFile = path.resolve(flags.config || path.join(project, '.browse-feedback.json'));
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return {}; } };
 const fileCfg = readJson(cfgFile);
-if (fileCfg.hitExpr && !fileCfg.hitTestExpr) fileCfg.hitTestExpr = fileCfg.hitExpr;
 const DEFAULTS = { port: 9222, dir: '.browse-feedback', radius: 40, readyPath: '', readyTimeout: 60, dock: 'top', bufferSeconds: 5, sampleMs: 100, epsilon: 0.01, recordDom: true, domKeyframe: true, recordConsole: 'error,warn', frames: true, frameMs: 500, frameWidth: 480, frameQuality: 40, hiresMs: 2000, hotkey: 'alt+shift+F', recordKeys: false, traceMaxKB: 2048, retention: '1h', logMaxBytes: 5 * 1024 * 1024 };
 const localFile = (c) => path.resolve(project, c.dir || DEFAULTS.dir, 'local.json');
 const layered = () => ({ ...DEFAULTS, ...fileCfg, ...readJson(localFile({ ...DEFAULTS, ...fileCfg })) });   // defaults < .browse-feedback.json < <dir>/local.json (flags on top, below)
@@ -59,7 +58,14 @@ const sizeOf = (p) => { let n = 0; try { const st = fs.lstatSync(p); if (st.isDi
 const idTime = (id) => { const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{3})/.exec(id); return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6], +m[7]) : null; };
 function prune({ retention, dry = false } = {}) {
   const secs = parseDuration(retention ?? cfg.retention), out = { removed: [], notes: 0, lines: 0, bytes: 0, refused: [], off: !secs };
-  if (!secs || !fs.existsSync(dir)) return out;
+  if (!fs.existsSync(dir)) return out;
+  if (cfg.logMaxBytes > 0 && fs.existsSync(logFile) && fs.statSync(logFile).size > cfg.logMaxBytes) {   // keep the newest half; the server appends (O_APPEND), so truncating under it is safe
+    const keep = Math.floor(cfg.logMaxBytes / 2), sz = fs.statSync(logFile).size, b = Buffer.alloc(keep), fd = fs.openSync(logFile, 'r');
+    fs.readSync(fd, b, 0, keep, sz - keep); fs.closeSync(fd);
+    out.bytes += sz - keep; out.removed.push(`${path.relative(dir, logFile)} (log trimmed to the newest ${keep} B)`);
+    if (!dry) { fs.truncateSync(logFile, 0); fs.appendFileSync(logFile, b); }
+  }
+  if (!secs) return out;
   const root = fs.realpathSync(dir), now = Date.now(), old = (t) => now - t > secs * 1000, ancient = (t) => now - t > secs * 1000 * HARD_CAP;
   const rm = (p, what) => {   // deletes only real files/dirs inside <dir>; a symlink or a path that resolves outside is refused
     let st; try { st = fs.lstatSync(p); } catch { return; }
@@ -94,12 +100,6 @@ function prune({ retention, dry = false } = {}) {
   if (!dry) {
     const wr = (f, a, was) => { if (a.length === was) return; const tmp = f + '.tmp'; fs.writeFileSync(tmp, a.map((e) => JSON.stringify(e)).join('\n') + (a.length ? '\n' : '')); fs.renameSync(tmp, f); };
     wr(inbox, keepIn, inb.length); wr(qfile, keepQ, q.length);
-  }
-  if (cfg.logMaxBytes > 0 && fs.existsSync(logFile) && fs.statSync(logFile).size > cfg.logMaxBytes) {   // keep the newest half; the server appends (O_APPEND), so truncating under it is safe
-    const keep = Math.floor(cfg.logMaxBytes / 2), sz = fs.statSync(logFile).size, b = Buffer.alloc(keep), fd = fs.openSync(logFile, 'r');
-    fs.readSync(fd, b, 0, keep, sz - keep); fs.closeSync(fd);
-    out.bytes += sz - keep; out.removed.push(`${path.relative(dir, logFile)} (log trimmed to the newest ${keep} B)`);
-    if (!dry) { fs.truncateSync(logFile, 0); fs.appendFileSync(logFile, b); }
   }
   return out;
 }
@@ -222,7 +222,13 @@ async function bridge(ctx, page) {
   const sess = await ctx.newCDPSession(page), bname = '__bf_' + key;
   const handle = async (p) => {
     if (p.sync) { push(); const c = live(); return { prefs: { dock: c.dock, bannerCollapsed: c.bannerCollapsed, bannerSize: c.bannerSize } }; }
-    if (p.pref) { const f = localFile(cfg), cur = readJson(f); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ ...cur, ...p.pref }, null, 1)); return; }
+    if (p.pref) {   // the page (or any iframe in it) can call this binding: accept only the banner keys, never serve/reloadAfter/hitTestExpr, which would be code execution
+      const q = p.pref, ok = {};
+      if (['top', 'right', 'bottom', 'left'].includes(q.dock)) ok.dock = q.dock;
+      if (typeof q.bannerCollapsed === 'boolean') ok.bannerCollapsed = q.bannerCollapsed;
+      if (['normal', 'max'].includes(q.bannerSize)) ok.bannerSize = q.bannerSize;
+      const f = localFile(cfg), cur = readJson(f); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ ...cur, ...ok }, null, 1)); return;
+    }
     if (p.dismiss) { appendQ({ id: 'd' + Date.now().toString(36), kind: 'dismiss', ref: p.dismiss, ts: new Date().toISOString() }); return; }
     if (p.cancel) { const e = pending.get(p.cancel); pending.delete(p.cancel); if (e) for (const f of [e.shot, e.crop]) fs.rmSync(f, { force: true }); return; }
     if (p.shoot) {   // hotkey: state, hit and screenshots first; the dialog is only shown after this returns
@@ -300,7 +306,8 @@ const watch = (all) => {
   const pump = () => {
     if (!fs.existsSync(inbox)) return;
     const size = fs.statSync(inbox).size;
-    if (size <= off) return;
+    if (size < off) { off = size; buf = ''; return; }   // prune rewrote the file
+    if (size === off) return;
     const fd = fs.openSync(inbox, 'r'), b = Buffer.alloc(size - off);
     fs.readSync(fd, b, 0, b.length, off); fs.closeSync(fd); off = size; buf += b;
     const ls = buf.split('\n'); buf = ls.pop();
@@ -379,8 +386,8 @@ if (cmd === 'start') {
   await c.browser.close();
 } else if (cmd === 'prune') {
   const r = prune({ retention: flags.olderThan ?? cfg.retention, dry: !!flags.dryRun });
-  if (r.off) console.log('retention is off (set retention, or pass --older-than 1h)');
-  else { for (const x of r.removed) console.log((flags.dryRun ? 'would remove ' : 'removed ') + x); for (const x of r.refused) console.log('refused ' + x);
+  if (r.off) console.log('retention is off: notes kept (set retention, or pass --older-than 1h)');
+  { for (const x of r.removed) console.log((flags.dryRun ? 'would remove ' : 'removed ') + x); for (const x of r.refused) console.log('refused ' + x);
     console.log(`${flags.dryRun ? 'would free' : 'freed'} ${(r.bytes / 1024).toFixed(0)} KB: ${r.notes} notes, ${r.lines} log lines`); }
 } else if (cmd === 'say') {
   appendQ({ id: 's' + Date.now().toString(36), kind: 'status', text: pos.join(' '), ts: new Date().toISOString() });
@@ -400,5 +407,6 @@ if (cmd === 'start') {
   reload [--no-build] | shot [FILE]
   prune [--older-than 1h] [--dry-run]   delete notes and artifacts older than retention (handled notes only; unhandled ones live 24x longer)
   done ID [msg] [--status done|wontfix|asked]
-config: <project>/.browse-feedback.json, <dir>/local.json (wins), flags (win over both); every setting and default is in reference.md (Settings table).`);
+config: <project>/.browse-feedback.json, <dir>/local.json (wins), flags (win over both; --config FILE replaces the json); every setting and default is in reference.md (Settings table).`);
+  if (cmd && !['help', '--help', '-h'].includes(cmd)) { console.error(`unknown command: ${cmd}`); process.exitCode = 1; }
 }
