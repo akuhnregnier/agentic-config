@@ -84,6 +84,13 @@ const mustTab = async (c) => (await c.tab()) || (() => { throw new Error('no tab
 const line = (e) => e.event === 'answer' ? `[${e.id}] ANSWER to ${e.question} (note ${e.ref}) :: ${e.note}` : `[${e.id}] ${e.event} @${e.x},${e.y}${e.x2 != null ? '->' + e.x2 + ',' + e.y2 : ''} ${e.element?.selector || '-'} :: ${e.note}`;
 
 
+const safe = async (fn) => { try { const v = await fn(); const j = JSON.stringify(v); return j === undefined ? undefined : JSON.parse(j); } catch (e) { return { error: String(e.message || e) }; } };   // always plain JSON: circular/BigInt become {error}, never lose a note
+const getState = (page) => (cfg.stateExpr ? safe(() => page.evaluate((e) => (0, eval)(e), cfg.stateExpr)) : null);
+const hitAt = (page, x, y, info) => (cfg.hitTestExpr ? safe(() => page.evaluate(([e, x, y, r, canvas]) => {
+  const v = new Function('x', 'y', 'r', 'canvas', `return (${e})`)(x, y, r, canvas);
+  return typeof v === 'function' ? v({ x, y, r, canvas }) : v;
+}, [cfg.hitTestExpr, x, y, cfg.radius, info?.canvas ?? null])) : null);
+
 async function bridge(ctx, page) {
   fs.mkdirSync(shots, { recursive: true });
   const overlay = `if (!window.name) window.name = 'bf:${key}';\n` + fs.readFileSync(path.join(here, 'overlay.js'), 'utf8');
@@ -95,8 +102,6 @@ async function bridge(ctx, page) {
   const push = () => { page.evaluate((l) => window.__bf?.setItems(l), items()).catch(() => {}); };
   const sig = () => [qfile, inbox].map((f) => (fs.existsSync(f) ? fs.statSync(f).size : 0)).join();
   let last = sig(); setInterval(() => { const s = sig(); if (s !== last) { last = s; push(); } }, 300);
-  const safe = async (fn) => { try { return await fn(); } catch (e) { return { error: String(e.message || e) }; } };
-  const getState = (page) => (cfg.stateExpr ? safe(() => page.evaluate((e) => (0, eval)(e), cfg.stateExpr)) : null);
   await page.exposeBinding('__bfSend', async ({ page }, p) => {
     if (p.getState) return getState(page);
     if (p.sync) { page.evaluate((l) => window.__bf?.setItems(l), items()).catch(() => {}); return; }
@@ -106,12 +111,8 @@ async function bridge(ctx, page) {
     }
     const id = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 17) + Math.random().toString(36).slice(2, 5);
     const state = await getState(page);
-    const hitAt = (x, y, info) => (cfg.hitTestExpr ? safe(() => page.evaluate(([e, x, y, r, canvas]) => {
-      const v = new Function('x', 'y', 'r', 'canvas', `return (${e})`)(x, y, r, canvas);
-      return typeof v === 'function' ? v({ x, y, r, canvas }) : v;
-    }, [cfg.hitTestExpr, x, y, cfg.radius, info?.canvas ?? null])) : null);
-    const hit = await hitAt(p.x, p.y, p.info);
-    const hit2 = p.x2 != null ? await hitAt(p.x2, p.y2, p.info2) : undefined;
+    const hit = await hitAt(page, p.x, p.y, p.info);
+    const hit2 = p.x2 != null ? await hitAt(page, p.x2, p.y2, p.info2) : undefined;
     const shot = path.join(shots, `${id}.png`), crop = path.join(shots, `${id}-crop.png`);
     await safe(async () => {
       await page.evaluate((pts) => window.__bf.mark(pts), [[p.x, p.y], ...(p.x2 != null ? [[p.x2, p.y2]] : [])]);
@@ -201,6 +202,13 @@ if (cmd === 'start') {
   const out = path.resolve(pos[0] || path.join(shots, `shot-${Date.now()}.png`));
   fs.mkdirSync(path.dirname(out), { recursive: true });
   await p.screenshot({ path: out }); console.log(out); await c.browser.close();
+} else if (cmd === 'hit') {
+  const [x, y] = pos.map(Number);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('usage: browse hit X Y   (viewport CSS px)');
+  const c = await connect(); const p = await mustTab(c);
+  const info = await p.evaluate(([x, y]) => window.__bf?.info(x, y) ?? null, [x, y]);
+  console.log(JSON.stringify({ x, y, r: cfg.radius, canvas: info?.canvas ?? null, hit: (await hitAt(p, x, y, info)) ?? null, state: (await getState(p)) ?? null }, null, 1));
+  await c.browser.close();
 } else if (cmd === 'say') {
   appendQ({ id: 's' + Date.now().toString(36), kind: 'status', text: pos.join(' '), ts: new Date().toISOString() });
 } else if (cmd === 'ask') {
@@ -215,6 +223,7 @@ if (cmd === 'start') {
   watch [--all]              print new notes only (no bridge)
   ask NOTE_ID TEXT           question in the page banner; the answer arrives as an inbox entry (event answer)
   say TEXT                   status message in the page banner
+  hit X Y                    run hitTestExpr at viewport CSS px X,Y and stateExpr on the live tab, print JSON (no note made)
   reload [--no-build] | shot [FILE]
   done ID [msg] [--status done|wontfix|asked]
 config <project>/.browse-feedback.json (all optional, flags override): port dir url serve urlFromOutput readyPath readyTimeout

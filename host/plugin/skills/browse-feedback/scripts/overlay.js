@@ -124,7 +124,7 @@
   for (const t of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'pointerdown', 'pointerup', 'touchstart'])
     addEventListener(t, swallow, true);
   window.__bf = {
-    say, toggle: setOn,
+    say, toggle: setOn, info: (x, y) => { ensure(); return info(x, y); },
     setItems(l) { items = l; ensure(); render(); },
     // hide overlay chrome, draw a pointer marker for screenshots
     mark(pts) { ensure(); toast.style.display = 'none'; banner.style.display = 'none'; ring.style.display = 'none'; if (box) box.style.display = 'none';

@@ -18,6 +18,8 @@ The user gives notes from a real Chrome window; you receive each as one stdout l
 ## Loop, per note
 
 1. Read the full entry in `.browse-feedback/inbox.jsonl` (match the id) and view its `screenshot` and `crop` (marker = pointer). `hit` and `state` are the app's own answer to "what is under the pointer".
+   Writing or debugging `hitTestExpr`/`stateExpr`: the inputs (`x`,`y`,`r`,`canvas`: coordinate spaces, units, timing, errors) are in [reference.md](reference.md#coordinate-spaces-and-hit-test-contract).
+   Check an expression on the live tab without a note: `browse hit X Y` (viewport CSS px) prints `hit`, `state` and `canvas`; override with `--hit EXPR --state EXPR`.
 2. Ambiguous or underspecified? `browse ask <id> "question"`, then wait for the `ANSWER` line. The user answers in the page banner; guessing is not an option.
 3. Fix it. Gate with the project's own checks (lint, tests). Stage changes; commit only if the project says so.
 4. `browse reload` (runs `reloadAfter` first if configured, else rebuild yourself), then `browse shot` and look at it to verify the fix.
